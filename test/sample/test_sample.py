@@ -909,7 +909,7 @@ def test_bridge_sampling_non_gaussian_exact_evidence():
     )
     np.random.seed(0)
     est_1d = sample.evidence.bridge_sampling_log_evidence(
-        res_1d, initial_guess_log_evidence=true_log_z_1d
+        res_1d, initial_guess_log_evidence=0.0
     )
     assert np.isclose(est_1d, true_log_z_1d, atol=0.05)
 
@@ -947,6 +947,6 @@ def test_bridge_sampling_non_gaussian_exact_evidence():
     )
     np.random.seed(0)
     est_5d = sample.evidence.bridge_sampling_log_evidence(
-        res_5d, initial_guess_log_evidence=true_log_z_5d
+        res_5d, initial_guess_log_evidence=0.0
     )
     assert np.isclose(est_5d, true_log_z_5d, atol=0.05)
