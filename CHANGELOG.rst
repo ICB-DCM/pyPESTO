@@ -1,6 +1,96 @@
 Release notes
 =============
 
+Versioning
+..........
+
+pyPESTO follows `EffVer <https://jacobtomlinson.dev/effver/>`_ (Intended Effort Versioning).
+Version numbers communicate the expected effort required for users to adopt a new release:
+
+- **Macro (X.0.0)**: Significant effort required. Major breaking changes or feature overhauls.
+  You will need to dedicate significant time to upgrade.
+- **Meso (0.X.0)**: Moderate effort required. Small breaking changes, dependency updates,
+  or bug fixes you may have worked around. Some adjustments may be needed.
+- **Micro (0.0.X)**: Minimal effort required. Bug fixes and new orthogonal features.
+  You shouldn't need to change anything.
+
+**Deprecation Policy:**
+
+Breaking changes follow a staged deprecation process to give users time to adapt:
+
+1. **Meso release N**: Feature marked as deprecated with ``DeprecationWarning``.
+   Old functionality still works, but warnings inform users of upcoming changes.
+2. **Meso release N+1** (or later): Deprecated feature is removed or breaking change is applied.
+   This change is clearly documented in the release notes under "Breaking Changes."
+
+This policy ensures users have at least one full Meso release cycle to adapt their code
+before breaking changes take effect.
+
+
+0.7 series
+..........
+
+
+0.7.0 (2026-08-13)
+------------------
+
+- General
+    - This release requires Python>=3.12.
+    - Support for PEtab v2 import via AMICI (#1730) (experimental)
+    - Require pymc>=6 for ArviZ 1.x compatibility (#1746)
+- Optimization
+    - Clarify use of Hessian and FIM in Fides optimizer (#1706)
+    - Support pyswarm 1.0 return format (#1717)
+    - Add hierarchical optimization support for PEtab v2 (#1743, #1748, #1749)
+- Profiling
+    - Improve step-size defaults and step-size robustness (#1711)
+- Visualize
+    - Harmonize visualization API for axes and returns (#1709)
+    - Add 2D profile visualization functions (#1652)
+    - Unify cluster palette and add discrete palette (#1716)
+- Sampling
+    - Improve PyMC sampler with shared objective cache (#1724)
+    - Fix PyMC posterior extraction for newer ArviZ (#1714)
+- Documentation
+    - Update references (#1725, #1741)
+- Bugfixes
+    - Fix scipy OptimizeWarning for L-BFGS-B/disp (#1734)
+    - Remove deprecated matplotlib.cm.get_cmap (#1728)
+    - Fix remaining AMICI 1.0 calls and extend tests (#1708)
+    - Fix UMAP plotting import failure by adding holoviews lower bound to mltools extra (#1746)
+    - Fix `x_free` handling in `check_gradients_match_finite_differences` (#1739)
+    - Fix Hessian check in `check_gradients_match_finite_differences` (#1737)
+    - Fix silently empty residuals from hierarchical optimization (#1753)
+    - Fix quantitative data silently dropped when only some conditions have quantitative data in hierarchical optimization (#1742)
+- Deprecations
+    - Rename profile step-size options to be explicit (#1711)
+    - Rename visualization alpha parameter to confidence_levels (#1709)
+
+
+0.6 series
+..........
+
+
+0.6.0 (2026-03-13)
+------------------
+
+- General
+    - Support for Python 3.14 (#1620)
+- Optimization
+    - Make `id` optional in `Optimizer.minimize` (#1692)
+- Visualize
+    - Make parameters_correlation_matrix more customizable (#1695)
+- Documentation
+    - More readable figures in examples (#1691)
+- Installation / Packaging
+    - Require amici>=1.0.0 (#1619)
+- Performance
+    - Change from Pool to ProcessPoolExecutor (#1664)
+- Bugfixes
+    - Make validate_inner_parameter_pairings pandas 3 compatible (#1696)
+- Deprecations
+    - Add deprecation warning in SacessOptimizer and ESSOptimizer (#1690)
+
 
 0.5 series
 ..........

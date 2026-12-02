@@ -29,7 +29,7 @@ from .parameter import SplineInnerParameter
 from .problem import SemiquantProblem
 
 try:
-    from amici.petab.parameter_mapping import ParameterMapping
+    from amici.sim._parameter_mapping import ParameterMapping
 except ImportError:
     pass
 
@@ -582,7 +582,7 @@ class SemiquantInnerSolver(InnerSolver):
         inner_options = {
             "x0": x0,
             "method": "L-BFGS-B",
-            "options": {"disp": None},
+            "options": {},
             "bounds": Bounds(lb=constraint_min_diff),
         }
 

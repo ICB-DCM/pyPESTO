@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Union
 
 import numpy as np
+import pandas as pd
 
 from ...C import (
     FVAL,
@@ -36,16 +37,19 @@ from .amici_util import (
 )
 
 if TYPE_CHECKING:
+    import amici.importers.petab
+    import amici.sim.sundials.petab
+
     from ...hierarchical import InnerCalculatorCollector
 
-    try:
-        import amici
-        from amici.petab.parameter_mapping import ParameterMapping
-    except ImportError:
-        pass
+try:
+    import amici.sim.sundials as asd
+    from amici.sim._parameter_mapping import ParameterMapping
+except ImportError:
+    pass
 
-AmiciModel = Union["amici.Model", "amici.ModelPtr"]
-AmiciSolver = Union["amici.Solver", "amici.SolverPtr"]
+AmiciModel = Union["asd.Model", "asd.ModelPtr"]
+AmiciSolver = Union["asd.Solver", "asd.SolverPtr"]
 
 
 class AmiciObjectBuilder(abc.ABC):
@@ -65,7 +69,7 @@ class AmiciObjectBuilder(abc.ABC):
         """Create an AMICI solver."""
 
     @abc.abstractmethod
-    def create_edatas(self, model: AmiciModel) -> Sequence[amici.ExpData]:
+    def create_edatas(self, model: AmiciModel) -> Sequence[asd.ExpData]:
         """Create AMICI experimental data."""
 
 
@@ -78,7 +82,7 @@ class AmiciObjective(ObjectiveBase):
         self,
         amici_model: AmiciModel,
         amici_solver: AmiciSolver,
-        edatas: Sequence[amici.ExpData] | amici.ExpData,
+        edatas: Sequence[asd.ExpData] | asd.ExpData,
         max_sensi_order: int | None = None,
         x_ids: Sequence[str] | None = None,
         x_names: Sequence[str] | None = None,
@@ -88,7 +92,7 @@ class AmiciObjective(ObjectiveBase):
         fim_for_hess: bool | None = True,
         amici_object_builder: AmiciObjectBuilder | None = None,
         calculator: AmiciCalculator | InnerCalculatorCollector | None = None,
-        amici_reporting: amici.RDataReporting | None = None,
+        amici_reporting: asd.RDataReporting | None = None,
     ):
         """
         Initialize objective.
@@ -113,7 +117,7 @@ class AmiciObjective(ObjectiveBase):
         parameter_mapping:
             Mapping of optimization parameters to model parameters. Format
             as created by
-            `amici.petab.parameter_mapping.create_parameter_mapping`.
+            `amici.importers.petab.v1.parameter_mapping.create_parameter_mapping`.
             The default is just to assume that optimization and simulation
             parameters coincide.
         guess_steadystate:
@@ -139,7 +143,7 @@ class AmiciObjective(ObjectiveBase):
             derivatives.
         amici_reporting:
             Determines which quantities will be computed by AMICI,
-            see ``amici.Solver.setReturnDataReportingMode``. Set to ``None``
+            see ``amici.Solver.set_return_data_reporting_mode``. Set to ``None``
             to compute only the minimum required information.
         """
         import amici
@@ -147,15 +151,17 @@ class AmiciObjective(ObjectiveBase):
         if amici is None:
             raise ImportError(
                 "This objective requires an installation of amici "
-                "(https://github.com/icb-dcm/amici). "
+                "(https://github.com/AMICI-dev/AMICI). "
                 "Install via `pip3 install amici`."
             )
+
+        import amici.sim.sundials as asd
 
         self.amici_model = amici_model.clone()
         self.amici_solver = amici_solver.clone()
 
         # make sure the edatas are a list of edata objects
-        if isinstance(edatas, amici.amici.ExpData):
+        if isinstance(edatas, asd.ExpData):
             edatas = [edatas]
 
         # set the experimental data container
@@ -169,7 +175,7 @@ class AmiciObjective(ObjectiveBase):
         # optimization parameter ids
         if x_ids is None:
             # use model parameter ids as ids
-            x_ids = list(self.amici_model.getParameterIds())
+            x_ids = list(self.amici_model.get_free_parameter_ids())
         self.x_ids = x_ids
 
         # mapping of parameters
@@ -204,8 +210,8 @@ class AmiciObjective(ObjectiveBase):
 
         if (
             self.guess_steadystate is not False
-            and self.amici_model.getSteadyStateSensitivityMode()
-            == amici.SteadyStateSensitivityMode.integrationOnly
+            and self.amici_model.get_steady_state_sensitivity_mode()
+            == asd.SteadyStateSensitivityMode.integrationOnly
         ):
             if self.guess_steadystate:
                 raise ValueError(
@@ -226,7 +232,7 @@ class AmiciObjective(ObjectiveBase):
                 "data": {
                     iexp: {}
                     for iexp, edata in enumerate(self.edatas)
-                    if len(edata.fixedParametersPreequilibration)
+                    if len(edata.fixed_parameters_pre_equilibration)
                 },
             }
         # optimization parameter names
@@ -252,7 +258,7 @@ class AmiciObjective(ObjectiveBase):
         """Return basic information of the objective configuration."""
         info = super().get_config()
         info["x_names"] = self.x_names
-        info["model_name"] = self.amici_model.getName()
+        info["model_name"] = self.amici_model.get_name()
         info["solver"] = str(type(self.amici_solver))
         info["sensi_order"] = self.max_sensi_order
 
@@ -292,8 +298,6 @@ class AmiciObjective(ObjectiveBase):
         self.calculator.initialize()
 
     def __deepcopy__(self, memodict: dict = None) -> AmiciObjective:
-        import amici
-
         other = self.__class__.__new__(self.__class__)
 
         for key in set(self.__dict__.keys()) - {
@@ -306,13 +310,11 @@ class AmiciObjective(ObjectiveBase):
         # copy objects that do not have __deepcopy__
         other.amici_model = self.amici_model.clone()
         other.amici_solver = self.amici_solver.clone()
-        other.edatas = [amici.ExpData(data) for data in self.edatas]
+        other.edatas = [asd.ExpData(data) for data in self.edatas]
 
         return other
 
     def __getstate__(self) -> dict:
-        import amici
-
         if self.amici_object_builder is None:
             raise NotImplementedError(
                 "AmiciObjective does not support __getstate__ without "
@@ -331,7 +333,7 @@ class AmiciObjective(ObjectiveBase):
         try:
             # write amici solver settings to file
             try:
-                amici.writeSolverSettingsToHDF5(self.amici_solver, _file)
+                asd.write_solver_settings_to_hdf5(self.amici_solver, _file)
             except AttributeError as e:
                 e.args += (
                     "Pickling the AmiciObjective requires an AMICI "
@@ -346,15 +348,13 @@ class AmiciObjective(ObjectiveBase):
             os.close(_fd)
             os.remove(_file)
 
-        state["AMICI_model_settings"] = amici.get_model_settings(
+        state["AMICI_model_settings"] = asd.get_model_settings(
             self.amici_model
         )
 
         return state
 
     def __setstate__(self, state: dict) -> None:
-        import amici
-
         if state["amici_object_builder"] is None:
             raise NotImplementedError(
                 "AmiciObjective does not support __setstate__ without "
@@ -374,7 +374,7 @@ class AmiciObjective(ObjectiveBase):
                 f.write(state["amici_solver_settings"])
             # read in solver settings
             try:
-                amici.readSolverSettingsFromHDF5(_file, solver)
+                asd.read_solver_settings_from_hdf5(_file, solver)
             except AttributeError as err:
                 if not err.args:
                     err.args = ("",)
@@ -393,7 +393,7 @@ class AmiciObjective(ObjectiveBase):
         self.edatas = edatas
 
         self.apply_custom_timepoints()
-        amici.set_model_settings(
+        asd.set_model_settings(
             self.amici_model,
             state["AMICI_model_settings"],
         )
@@ -404,7 +404,6 @@ class AmiciObjective(ObjectiveBase):
         mode: ModeType,
     ) -> bool:
         """See `ObjectiveBase` documentation."""
-        import amici
 
         if not sensi_orders:
             return True
@@ -415,10 +414,10 @@ class AmiciObjective(ObjectiveBase):
         if max_sensi_order is None:
             max_sensi_order = 1
             # check whether it is ok to request 2nd order
-            sensi_mthd = self.amici_solver.getSensitivityMethod()
-            mthd_fwd = amici.SensitivityMethod_forward
+            sensi_mthd = self.amici_solver.get_sensitivity_method()
+            mthd_fwd = asd.SensitivityMethod.forward
             if mode == MODE_FUN and (
-                self.amici_model.o2mode
+                self.amici_model.get_second_order_mode()
                 or (sensi_mthd == mthd_fwd and self.fim_for_hess)
             ):
                 max_sensi_order = 2
@@ -436,9 +435,9 @@ class AmiciObjective(ObjectiveBase):
         sensi_orders: tuple[int, ...],
         mode: ModeType,
         return_dict: bool = False,
-        edatas: Sequence[amici.ExpData] = None,
+        edatas: Sequence[asd.ExpData] = None,
         parameter_mapping: ParameterMapping = None,
-        amici_reporting: amici.RDataReporting | None = None,
+        amici_reporting: asd.RDataReporting | None = None,
     ):
         """
         Call objective function without pre- or post-processing and formatting.
@@ -448,7 +447,7 @@ class AmiciObjective(ObjectiveBase):
         result:
             A dict containing the results.
         """
-        import amici
+        import amici.sim.sundials as asd
 
         x_dct = self.par_arr_to_dct(x)
 
@@ -461,15 +460,15 @@ class AmiciObjective(ObjectiveBase):
             if return_dict:
                 # Use AMICI full reporting if amici.ReturnDatas are returned
                 # and no other reporting mode was set
-                amici_reporting = amici.RDataReporting.full
+                amici_reporting = asd.RDataReporting.full
             else:
                 # Else, only ask amici to compute required quantities
                 amici_reporting = (
-                    amici.RDataReporting.likelihood
+                    asd.RDataReporting.likelihood
                     if mode == MODE_FUN
-                    else amici.RDataReporting.residuals
+                    else asd.RDataReporting.residuals
                 )
-        self.amici_solver.setReturnDataReportingMode(amici_reporting)
+        self.amici_solver.set_return_data_reporting_mode(amici_reporting)
 
         # update steady state
         if (
@@ -560,7 +559,7 @@ class AmiciObjective(ObjectiveBase):
         self,
         condition_ix: int,
         x_dct: dict,
-        rdata: amici.ReturnData,
+        rdata: asd.ReturnData,
     ) -> None:
         """
         Store condition parameter, steadystate and steadystate sensitivity.
@@ -601,7 +600,9 @@ class AmiciObjective(ObjectiveBase):
         """
         if self.custom_timepoints is not None:
             for index in range(len(self.edatas)):
-                self.edatas[index].setTimepoints(self.custom_timepoints[index])
+                self.edatas[index].set_timepoints(
+                    self.custom_timepoints[index]
+                )
 
     def set_custom_timepoints(
         self,
@@ -666,9 +667,23 @@ class AmiciObjective(ObjectiveBase):
             Indicates whether gradients match (True) FDs or not (False)
         """
         if x is None and "petab_problem" in dir(self.amici_object_builder):
-            x = self.amici_object_builder.petab_problem.x_nominal_scaled
-            kwargs["x_free"] = (
-                self.amici_object_builder.petab_problem.x_free_indices
+            petab_problem = self.amici_object_builder.petab_problem
+            # parameters fixed in the `Problem` are not part of this
+            #  objective's parameter vector, so drop them from the nominal
+            #  values and map the free-parameter indices accordingly
+            x_full = np.asarray(petab_problem.x_nominal_scaled)
+            x = self.pre_post_processor.reduce(x_full)
+            input_to_full = self.pre_post_processor.reduce(
+                np.arange(len(x_full))
+            )
+            free = set(petab_problem.x_free_indices)
+            kwargs.setdefault(
+                "x_free",
+                [
+                    ix
+                    for ix, ix_full in enumerate(input_to_full)
+                    if ix_full in free
+                ],
             )
         return super().check_gradients_match_finite_differences(
             *args, x=x, **kwargs
@@ -721,3 +736,198 @@ class AmiciObjective(ObjectiveBase):
             ) in condition_mapping.map_preeq_fix.items():
                 if (val := id_to_val.get(mapped_to_par)) is not None:
                     condition_mapping.map_preeq_fix[model_par] = val
+
+
+class AmiciPetabV2Objective(AmiciObjective):
+    """An AMICI objective constructed from a PEtab v2 problem.
+
+    The objective value is the negative log-likelihood, or the unnormalized
+    negative log-posterior if the PEtab problem defines parameter priors (see
+    :meth:`PetabImporter.create_problem`, which adds the prior terms).
+
+    .. warning::
+
+        PEtab v2 support is still under development, and this interface may
+        change while the following limitations are addressed:
+
+        * Sensitivities are computed for every parameter that is estimated in
+          the PEtab problem, including those fixed in the
+          :class:`pypesto.Problem`. Unlike for PEtab v1, ``plist`` cannot be
+          narrowed down from pyPESTO, since it is set by
+          :meth:`amici.sim.sundials.petab.ExperimentManager.apply_parameters`.
+          This costs performance, in particular for profile likelihoods.
+        * Steady-state guessing (``guess_steadystate``) is not available: the
+          PEtab simulator creates its own :class:`amici.ExpData` objects for
+          every simulation, so guesses cannot be passed on to it.
+        * Hierarchical optimization and non-quantitative data types (ordinal,
+          censored, semiquantitative) are not supported.
+        * Predictors (:class:`pypesto.predict.AmiciPredictor`) and the
+          conversion of predictions to PEtab dataframes are not supported.
+        * Custom timepoints (:meth:`AmiciObjective.set_custom_timepoints`)
+          have no effect, for the same reason as steady-state guessing.
+    """
+
+    def __init__(
+        self,
+        petab_importer: amici.importers.petab.PetabImporter,
+        force_compile: bool = False,
+        **kwargs,
+    ) -> None:
+        """Initialize the objective.
+
+        Parameters
+        ----------
+        petab_importer:
+            The AMICI PEtab importer for the (v2) PEtab problem.
+        force_compile:
+            If ``True``, force (re-)import/compilation of the AMICI model even
+            if a compiled model already exists.
+        kwargs:
+            Additional arguments passed on to :class:`AmiciObjective`.
+        """
+        from .amici_calculator import AmiciCalculatorPetabV2
+
+        self._petab_simulator: amici.sim.sundials.petab.PetabSimulator = (
+            petab_importer.create_simulator(force_import=force_compile)
+        )
+        self.petab_problem = petab_importer.petab_problem
+
+        # the simulator creates its own ExpData objects for every simulation,
+        #  so steady-state guesses cannot be passed on to it
+        kwargs.setdefault("guess_steadystate", False)
+
+        super().__init__(
+            amici_model=self._petab_simulator.model,
+            amici_solver=self._petab_simulator.solver,
+            edatas=self._petab_simulator.exp_man.create_edatas(),
+            calculator=AmiciCalculatorPetabV2(self._petab_simulator),
+            **kwargs,
+        )
+        # `AmiciObjective` works on clones of the model and the solver, but the
+        #  simulation is run by the simulator. Discard the clones, so that
+        #  settings applied to `self.amici_model` / `self.amici_solver`
+        #  (sensitivity order, reporting mode, sigma residuals, ...) take
+        #  effect. The simulator is created here and not shared with any other
+        #  objective, so there is nothing to isolate ourselves from.
+        self.amici_model = self._petab_simulator.model
+        self.amici_solver = self._petab_simulator.solver
+        self._petab_simulator.num_threads = self.n_threads
+
+    def update_from_problem(
+        self,
+        dim_full: int,
+        x_free_indices: Sequence[int],
+        x_fixed_indices: Sequence[int],
+        x_fixed_vals: Sequence[float],
+    ) -> None:
+        """Handle fixed parameters.
+
+        The implementation of :class:`AmiciObjective` is deliberately bypassed:
+        there is no AMICI ``parameter_mapping`` to update -- the mapping of
+        PEtab problem parameters to model parameters is done by the PEtab
+        simulator. Parameters that are fixed in the pyPESTO problem are simply
+        simulated at their fixed values, which are part of the (full)
+        parameter vector passed to the objective. The calculator only needs to
+        know which parameters are free, to be able to tell whether all
+        required sensitivities are available.
+        """
+        ObjectiveBase.update_from_problem(
+            self,
+            dim_full=dim_full,
+            x_free_indices=x_free_indices,
+            x_fixed_indices=x_fixed_indices,
+            x_fixed_vals=x_fixed_vals,
+        )
+        self.calculator.free_parameter_ids = {
+            self.x_ids[ix] for ix in x_free_indices
+        }
+
+    def check_gradients_match_finite_differences(
+        self, *args, x: np.ndarray = None, **kwargs
+    ) -> bool:
+        """Check if gradients match finite differences (FDs).
+
+        Parameters
+        ----------
+        x: The parameters for which to evaluate the gradient. Defaults to the
+           nominal parameters of the PEtab problem.
+
+        Returns
+        -------
+        bool
+            Indicates whether gradients match (True) FDs or not (False)
+        """
+        if x is None:
+            # PEtab v2 does not have parameter scales
+            x_nominal = self.petab_problem.get_x_nominal_dict()
+            x_full = np.array([x_nominal[x_id] for x_id in self.x_ids])
+            x_free_ids = set(self.petab_problem.x_free_ids)
+            free = {
+                ix for ix, x_id in enumerate(self.x_ids) if x_id in x_free_ids
+            }
+            # see `AmiciObjective.check_gradients_match_finite_differences`
+            x = self.pre_post_processor.reduce(x_full)
+            input_to_full = self.pre_post_processor.reduce(
+                np.arange(len(x_full))
+            )
+            kwargs.setdefault(
+                "x_free",
+                [
+                    ix
+                    for ix, ix_full in enumerate(input_to_full)
+                    if ix_full in free
+                ],
+            )
+        return ObjectiveBase.check_gradients_match_finite_differences(
+            self, *args, x=x, **kwargs
+        )
+
+    def __deepcopy__(self, memo=None):
+        """Copy the objective.
+
+        :class:`AmiciObjective` re-creates the model, the solver and the
+        ``ExpData`` objects, which would leave the copied objective and its
+        PEtab simulator with different model and solver instances. AMICI
+        objects support ``deepcopy``, so a plain deep copy of the instance
+        dictionary is used instead -- ``memo`` keeps the objects that are
+        shared with the simulator shared in the copy.
+        """
+        if memo is None:
+            memo = {}
+        cls = self.__class__
+        result = cls.__new__(cls)
+        memo[id(self)] = result
+        for k, v in self.__dict__.items():
+            setattr(result, k, copy.deepcopy(v, memo))
+        return result
+
+    def __getstate__(self) -> dict:
+        """Use Python's default pickling semantics.
+
+        See :meth:`__deepcopy__` -- rebuilding the AMICI objects from the
+        ``amici_object_builder``, as :class:`AmiciObjective` does, would
+        disconnect them from the PEtab simulator.
+        """
+        return dict(self.__dict__)
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore state using the instance dict (default unpickling behaviour)."""
+        self.__dict__.update(state)
+
+    def rdatas_to_simulation_df(
+        self,
+        rdatas: Sequence[amici.ReturnData],
+    ) -> pd.DataFrame:
+        """
+        See :meth:`rdatas_to_measurement_df`.
+
+        Except a petab simulation dataframe is created, i.e. the measurement
+        column label is adjusted.
+        """
+        from amici.importers.petab import rdatas_to_simulation_df
+
+        return rdatas_to_simulation_df(
+            rdatas,
+            self.amici_model,
+            self._petab_simulator.exp_man.petab_problem,
+        )

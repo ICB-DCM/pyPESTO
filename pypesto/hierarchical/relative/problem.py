@@ -18,7 +18,7 @@ from ..base_problem import (
 from .parameter import RelativeInnerParameter
 
 try:
-    import amici
+    import amici.sim.sundials as asd
     import petab.v1 as petab
     from petab.v1.C import (
         ESTIMATE,
@@ -57,8 +57,8 @@ class RelativeInnerProblem(AmiciInnerProblem):
     @staticmethod
     def from_petab_amici(
         petab_problem: "petab.Problem",
-        amici_model: "amici.Model",
-        edatas: list["amici.ExpData"],
+        amici_model: "asd.Model",
+        edatas: list["asd.ExpData"],
     ) -> "RelativeInnerProblem":
         """Create an InnerProblem from a PEtab problem and AMICI objects."""
         return inner_problem_from_petab_problem(
@@ -100,15 +100,14 @@ class RelativeInnerProblem(AmiciInnerProblem):
 
 def inner_problem_from_petab_problem(
     petab_problem: "petab.Problem",
-    amici_model: "amici.Model",
-    edatas: list["amici.ExpData"],
+    amici_model: "asd.Model",
+    edatas: list["asd.ExpData"],
 ) -> RelativeInnerProblem:
     """
     Create inner problem from PEtab problem.
 
     Hierarchical optimization is a pypesto-specific PEtab extension.
     """
-    import amici
 
     # inner parameters
     inner_parameters = inner_parameters_from_parameter_df(
@@ -123,7 +122,7 @@ def inner_problem_from_petab_problem(
     )
 
     # transform experimental data
-    data = [amici.numpy.ExpDataView(edata)["observedData"] for edata in edatas]
+    data = [asd.ExpDataView(edata)["measurements"] for edata in edatas]
 
     # matrixify
     ix_matrices = ix_matrices_from_arrays(ixs, data)
@@ -135,7 +134,7 @@ def inner_problem_from_petab_problem(
             meas_indices[2] for meas_indices in ixs[par.inner_parameter_id]
         ]
         par.observable_ids = [
-            amici_model.getObservableIds()[obs_idx]
+            amici_model.get_observable_ids()[obs_idx]
             for obs_idx in par.observable_indices
         ]
 
@@ -242,7 +241,7 @@ def inner_parameters_from_parameter_df(
 
 def ixs_for_measurement_specific_parameters(
     petab_problem: "petab.Problem",
-    amici_model: "amici.Model",
+    amici_model: "asd.Model",
     x_ids: list[str],
 ) -> dict[str, list[tuple[int, int, int]]]:
     """
@@ -256,7 +255,7 @@ def ixs_for_measurement_specific_parameters(
     a sorted list of non-unique time points for which there are measurements.
     """
     ixs_for_par = {}
-    observable_ids = amici_model.getObservableIds()
+    observable_ids = amici_model.get_observable_ids()
 
     simulation_conditions = (
         petab_problem.get_simulation_conditions_from_measurement_df()
@@ -266,51 +265,64 @@ def ixs_for_measurement_specific_parameters(
         df_for_condition = petab.get_rows_for_condition(
             measurement_df=petab_problem.measurement_df, condition=condition
         )
-
-        # unique sorted list of timepoints
-        timepoints = sorted(df_for_condition[TIME].unique().astype(float))
-        # non-unique sorted list of timepoints
-        timepoints_w_reps = _get_timepoints_with_replicates(
-            measurement_df=df_for_condition
+        _ixs_for_condition(
+            df_for_condition, condition_ix, observable_ids, x_ids, ixs_for_par
         )
-
-        for time in timepoints:
-            # subselect measurements for time `time`
-            df_for_time = df_for_condition[df_for_condition[TIME] == time]
-            time_ix_0 = timepoints_w_reps.index(time)
-
-            # remember used time indices for each observable
-            time_ix_for_obs_ix = {}
-
-            # iterate over measurements
-            for _, measurement in df_for_time.iterrows():
-                # extract observable index
-                observable_ix = observable_ids.index(
-                    measurement[OBSERVABLE_ID]
-                )
-
-                # as the time indices have to account for replicates, we need
-                #  to track which time indices have already been assigned for
-                #  the current observable
-                if observable_ix in time_ix_for_obs_ix:
-                    # a replicate
-                    time_ix_for_obs_ix[observable_ix] += 1
-                else:
-                    # the first measurement for this `(observable, timepoint)`
-                    time_ix_for_obs_ix[observable_ix] = time_ix_0
-                time_w_reps_ix = time_ix_for_obs_ix[observable_ix]
-
-                observable_overrides = petab.split_parameter_replacement_list(
-                    measurement.get(OBSERVABLE_PARAMETERS, None)
-                )
-                noise_overrides = petab.split_parameter_replacement_list(
-                    measurement.get(NOISE_PARAMETERS, None)
-                )
-
-                # try to insert if hierarchical parameter
-                for override in observable_overrides + noise_overrides:
-                    if override in x_ids:
-                        ixs_for_par.setdefault(override, []).append(
-                            (condition_ix, time_w_reps_ix, observable_ix)
-                        )
     return ixs_for_par
+
+
+def _ixs_for_condition(
+    df_for_condition: pd.DataFrame,
+    condition_ix: int,
+    observable_ids: list[str],
+    x_ids: list[str],
+    ixs_for_par: dict[str, list[tuple[int, int, int]]],
+) -> None:
+    """Add the measurement indices of one condition to ``ixs_for_par``.
+
+    See :func:`ixs_for_measurement_specific_parameters`.
+    """
+    # unique sorted list of timepoints
+    timepoints = sorted(df_for_condition[TIME].unique().astype(float))
+    # non-unique sorted list of timepoints
+    timepoints_w_reps = _get_timepoints_with_replicates(
+        measurement_df=df_for_condition
+    )
+
+    for time in timepoints:
+        # subselect measurements for time `time`
+        df_for_time = df_for_condition[df_for_condition[TIME] == time]
+        time_ix_0 = timepoints_w_reps.index(time)
+
+        # remember used time indices for each observable
+        time_ix_for_obs_ix = {}
+
+        # iterate over measurements
+        for _, measurement in df_for_time.iterrows():
+            # extract observable index
+            observable_ix = observable_ids.index(measurement[OBSERVABLE_ID])
+
+            # as the time indices have to account for replicates, we need
+            #  to track which time indices have already been assigned for
+            #  the current observable
+            if observable_ix in time_ix_for_obs_ix:
+                # a replicate
+                time_ix_for_obs_ix[observable_ix] += 1
+            else:
+                # the first measurement for this `(observable, timepoint)`
+                time_ix_for_obs_ix[observable_ix] = time_ix_0
+            time_w_reps_ix = time_ix_for_obs_ix[observable_ix]
+
+            observable_overrides = petab.split_parameter_replacement_list(
+                measurement.get(OBSERVABLE_PARAMETERS, None)
+            )
+            noise_overrides = petab.split_parameter_replacement_list(
+                measurement.get(NOISE_PARAMETERS, None)
+            )
+
+            # try to insert if hierarchical parameter
+            for override in observable_overrides + noise_overrides:
+                if override in x_ids:
+                    ixs_for_par.setdefault(override, []).append(
+                        (condition_ix, time_w_reps_ix, observable_ix)
+                    )
