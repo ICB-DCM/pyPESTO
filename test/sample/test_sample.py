@@ -866,3 +866,43 @@ def test_bridge_sampling():
         problem, result.optimize_result.x[0]
     )
     assert np.isclose(bridge_log_evidence, laplace, atol=tol)
+
+
+@pytest.mark.parametrize(
+    ("backend", "argument"), [("sample", "initvals"), ("fit", "start")]
+)
+@pytest.mark.parametrize(
+    "x0",
+    [
+        pytest.param(None, id="unspecified"),
+        pytest.param(np.array([-0.75, 1.25]), id="reduced"),
+        pytest.param(np.array([-0.75, 0.0, 1.25]), id="full"),
+    ],
+)
+def test_pymc_starts_match_free_parameters(monkeypatch, backend, argument, x0):
+    """Pair initial values with the variables present in the PyMC model."""
+    pymc = pytest.importorskip("pymc")
+
+    from pypesto.sample.pymc import PymcSampler
+    from pypesto.variational.pymc import PymcVariational
+
+    problem = pypesto.Problem(
+        objective=Objective(fun=lambda x: np.dot(x, x), grad=lambda x: 2 * x),
+        lb=[-3, -3, -3],
+        ub=[3, 3, 3],
+        x_names=["left", "fixed", "right"],
+        x_fixed_indices=[1],
+        x_fixed_vals=[0.0],
+    )
+    received = {}
+
+    def capture(**kwargs):
+        received.update(kwargs)
+
+    monkeypatch.setattr(pymc, backend, capture)
+    sampler = PymcSampler() if backend == "sample" else PymcVariational()
+    sampler.initialize(problem, x0)
+    getattr(sampler, backend)(1)
+
+    expected = None if x0 is None else {"left": -0.75, "right": 1.25}
+    assert received[argument] == expected
