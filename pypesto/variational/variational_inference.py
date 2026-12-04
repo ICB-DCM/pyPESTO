@@ -6,10 +6,11 @@ from time import process_time
 
 import numpy as np
 
+from ..C import SAMPLING
 from ..problem import Problem
 from ..result import Result
 from ..sample.util import bound_n_samples_from_env
-from ..store import autosave
+from ..store import autosave, check_autosave
 from .pymc import PymcVariational
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,8 @@ def variational_fit(
     result:
         A result with filled in sample_options part.
     """
+    check_autosave(filename, SAMPLING, overwrite)
+
     # prepare result object
     if result is None:
         result = Result(problem)
