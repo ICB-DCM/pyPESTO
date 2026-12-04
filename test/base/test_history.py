@@ -1,11 +1,13 @@
 """Test the :class:`pypesto.History`."""
 
 import os
+import shutil
 import tempfile
 import unittest
 from collections.abc import Sequence
 from stat import S_IMODE, S_IWGRP, S_IWOTH, S_IWRITE
 
+import h5py
 import numpy as np
 import pytest
 import scipy.optimize as so
@@ -23,7 +25,7 @@ from pypesto import (
     ObjectiveBase,
 )
 from pypesto.C import FVAL, GRAD, HESS, RES, SRES, X
-from pypesto.engine import MultiProcessEngine
+from pypesto.engine import MultiProcessEngine, MultiThreadEngine
 
 from ..util import CRProblem, load_amici_objective, rosen_for_sensi
 
@@ -839,3 +841,124 @@ def test_hd5_history_from_other(history: pypesto.HistoryBase):
         assert_array_almost_equal(
             copied.get_schi2_trace(), history.get_schi2_trace()
         )
+
+
+def _mp_minimize(
+    fn, n_starts=2, result=None, engine=None, history_options=None, **kwargs
+):
+    """Cheap parallel minimize with an HDF5 history."""
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=so.rosen, grad=so.rosen_der),
+        lb=-2 * np.ones(2),
+        ub=2 * np.ones(2),
+    )
+    options = history_options or pypesto.HistoryOptions(
+        trace_record=True, storage_file=str(fn)
+    )
+    return optimize.minimize(
+        problem,
+        optimizer=optimize.ScipyOptimizer(options={"maxiter": 3}),
+        n_starts=n_starts,
+        history_options=options,
+        engine=engine or MultiProcessEngine(n_procs=2),
+        progress_bar=False,
+        result=result,
+        **kwargs,
+    )
+
+
+def _history_ids(fn):
+    with h5py.File(fn, "r") as f:
+        return sorted(f["history"].keys())
+
+
+def test_parallel_history_merge_keeps_and_copies(tmp_path):
+    """Merged file is self-contained, keeps earlier content, parts removed."""
+
+    fn = tmp_path / "hist.h5"
+    first = _mp_minimize(fn, filename=str(fn))
+    with h5py.File(fn, "a") as f:
+        f.require_group("profiling").attrs["marker"] = 1
+    second = _mp_minimize(fn, result=first, filename=str(fn), overwrite=True)
+
+    ids = _history_ids(fn)
+    assert len(ids) == 4
+    with h5py.File(fn, "r") as f:
+        assert {"problem", "optimization", "profiling"} <= set(f.keys())
+        assert f["profiling"].attrs["marker"] == 1
+    # parts and their folder are gone
+    assert not (tmp_path / "hist").exists()
+    # returned results read from the combined file, after it is moved
+    moved = tmp_path / "moved.h5"
+    shutil.move(fn, moved)
+    for res in second.optimize_result.list:
+        assert res.history.file == str(fn)
+        res.history.file = str(moved)
+        assert len(res.history.get_fval_trace()) > 0
+
+
+def test_parallel_history_options_unchanged(tmp_path):
+    fn = str(tmp_path / "hist.h5")
+    options = pypesto.HistoryOptions(trace_record=True, storage_file=fn)
+    _mp_minimize(fn, history_options=options)
+    assert options.storage_file == fn
+
+    class BoomEngine(MultiProcessEngine):
+        def execute(self, *args, **kwargs):
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        _mp_minimize(fn, history_options=options, engine=BoomEngine(n_procs=2))
+    assert options.storage_file == fn
+
+
+def test_parallel_history_merge_failure_keeps_parts(
+    tmp_path, monkeypatch, caplog
+):
+    def broken_copy(*args, **kwargs):
+        raise OSError("copy failed")
+
+    monkeypatch.setattr(h5py.File, "copy", broken_copy)
+    fn = tmp_path / "hist.h5"
+    result = _mp_minimize(fn)
+    assert len(result.optimize_result.list) == 2
+    assert len(list((tmp_path / "hist").glob("*.h5"))) == 2
+    assert str(tmp_path / "hist") in caplog.text
+    for res in result.optimize_result.list:
+        assert res.history.file.startswith(str(tmp_path / "hist"))
+        assert len(res.history.get_fval_trace()) > 0
+
+
+def test_parallel_history_merge_with_failed_start(tmp_path):
+    """A start failing before its first evaluation does not break merging."""
+    bad = np.array([1.5, 1.5])
+
+    def fun(x):
+        if np.allclose(x, bad):
+            raise RuntimeError("failing start")
+        return so.rosen(x)
+
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=fun, grad=so.rosen_der),
+        lb=-2 * np.ones(2),
+        ub=2 * np.ones(2),
+        x_guesses=np.array([bad, [0.5, 0.5]]),
+    )
+    fn = tmp_path / "hist.h5"
+    result = optimize.minimize(
+        problem,
+        optimizer=optimize.ScipyOptimizer(options={"maxiter": 3}),
+        n_starts=2,
+        history_options=pypesto.HistoryOptions(
+            trace_record=True, storage_file=str(fn)
+        ),
+        engine=MultiThreadEngine(n_threads=2),
+        progress_bar=False,
+        # first start is the failing one
+        ids=["0", "1"],
+    )
+    assert len(result.optimize_result.list) == 2
+    assert len(_history_ids(fn)) == 1
+    assert not (tmp_path / "hist").exists()
+    # every history, including the failed start's, stays readable
+    assert all(r.history.n_fval >= 0 for r in result.optimize_result.list)

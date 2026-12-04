@@ -1,5 +1,6 @@
 """Utility functions for :py:func:`pypesto.optimize.minimize`."""
 
+import contextlib
 import logging
 import os
 from collections.abc import Iterable
@@ -10,7 +11,12 @@ import numpy as np
 
 from .. import C
 from ..engine import Engine, SingleCoreEngine
-from ..history import CsvHistoryTemplateError, HistoryOptions, HistoryTypeError
+from ..history import (
+    CsvHistoryTemplateError,
+    Hdf5History,
+    HistoryOptions,
+    HistoryTypeError,
+)
 from ..result import Result
 from .optimizer import OptimizerResult
 
@@ -81,12 +87,11 @@ def preprocess_hdf5_history(
 def postprocess_hdf5_history(
     ret: list[OptimizerResult],
     storage_file: str,
-    history_options: HistoryOptions,
 ) -> None:
-    """Create single history file pointing to files of multiple starts.
+    """Copy the per-start history files into `storage_file`.
 
-    Create links in `storage_file` to the history of each start contained in
-    `ret`, the results of the optimization.
+    Other content of `storage_file` is kept; histories with the same id are
+    replaced. On failure the per-start files are kept and a warning is logged.
 
     Parameters
     ----------
@@ -95,24 +100,43 @@ def postprocess_hdf5_history(
     storage_file:
         The filename of the hdf5 file in which the histories
         are to be gathered.
-    history_options:
-        History options used in the optimization.
     """
-    # create hdf5 file that gathers the others within history group
-    if "{id}" in storage_file:
-        storage_file = storage_file.replace("{id}", "")
-    with h5py.File(storage_file, mode="w") as f:
-        # create file and group
-        f.require_group("history")
-        # append links to each single result file
-        for result in ret:
-            id = result["id"]
-            f[f"history/{id}"] = h5py.ExternalLink(
-                result["history"].file, f"history/{id}"
-            )
+    storage_file = storage_file.replace("{id}", "")
+    histories = [
+        r["history"] for r in ret if isinstance(r.get("history"), Hdf5History)
+    ]
+    parts = {h.file for h in histories}
+    try:
+        with h5py.File(storage_file, mode="a") as f:
+            history_group = f.require_group("history")
+            for h in histories:
+                with h5py.File(h.file, mode="r") as part:
+                    # start failed before its first evaluation
+                    if f"history/{h.id}" not in part:
+                        continue
+                    history_group.pop(str(h.id), None)
+                    part.copy(f"history/{h.id}", history_group, name=str(h.id))
+        # read back through the regular reader
+        for h in histories:
+            if Hdf5History(h.id, storage_file).n_fval != h.n_fval:
+                raise ValueError(f"Copied history {h.id} differs.")
+    except Exception as e:
+        folders = sorted({str(Path(p).parent) for p in parts})
+        logger.warning(
+            f"Combining the history files into {storage_file} failed ({e!r}); "
+            f"it may be partly updated. The files of the single starts are "
+            f"kept in {folders}."
+        )
+        return
 
-    # reset storage file (undo preprocessing changes)
-    history_options.storage_file = storage_file
+    for h in histories:
+        h.file = storage_file
+    for part in parts:
+        with contextlib.suppress(OSError):
+            Path(part).unlink()
+        # only removes the folder if nothing else is in it
+        with contextlib.suppress(OSError):
+            Path(part).parent.rmdir()
 
 
 def bound_n_starts_from_env(n_starts: int):
