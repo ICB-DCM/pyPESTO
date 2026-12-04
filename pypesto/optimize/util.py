@@ -17,6 +17,7 @@ from ..history import (
     HistoryOptions,
     HistoryTypeError,
 )
+from ..history.util import fill_id_template, is_id_template
 from ..result import Result
 from .optimizer import OptimizerResult
 
@@ -54,7 +55,7 @@ def preprocess_hdf5_history(
 
     # nothing to do if csv history and correctly set
     if path.suffix[1:] in C.SUFFIXES_CSV:
-        if "{id}" not in storage_file:
+        if not is_id_template(storage_file):
             raise CsvHistoryTemplateError(storage_file)
         return False
 
@@ -110,7 +111,9 @@ def check_hdf5_history_ids_unused(
         return
     parallel = not isinstance(engine, SingleCoreEngine)
     for id_ in ids:
-        file = Path(storage_file.replace("{id}", "" if parallel else str(id_)))
+        file = Path(
+            fill_id_template(storage_file, "" if parallel else str(id_))
+        )
         if not (file.is_file() and h5py.is_hdf5(file)):
             continue
         with h5py.File(file, "r") as f:
@@ -138,7 +141,7 @@ def postprocess_hdf5_history(
         The filename of the hdf5 file in which the histories
         are to be gathered.
     """
-    storage_file = storage_file.replace("{id}", "")
+    storage_file = fill_id_template(storage_file, "")
     histories = [
         r["history"] for r in ret if isinstance(r.get("history"), Hdf5History)
     ]

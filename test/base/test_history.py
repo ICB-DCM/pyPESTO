@@ -1015,7 +1015,7 @@ def test_hdf5_history_usable_after_failed_write(tmp_path):
 @pytest.mark.parametrize("parallel", [False, True])
 def test_rerun_into_history_file_raises_before_run(tmp_path, name, parallel):
     """Reusing ids of an HDF5 history file raises before any evaluation."""
-    fn = str(tmp_path / name)
+    fn = tmp_path / name
     engine = MultiProcessEngine(n_procs=2) if parallel else SingleCoreEngine()
     _mp_minimize(fn, engine=engine)
     before = {p: p.stat().st_mtime_ns for p in tmp_path.iterdir()}
@@ -1042,3 +1042,68 @@ def test_rerun_into_history_file_raises_before_run(tmp_path, name, parallel):
         )
     assert not calls
     assert {p: p.stat().st_mtime_ns for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize(
+    "suffix, as_path, parallel",
+    [("csv", False, False), ("h5", True, False), ("h5", True, True)],
+)
+def test_load_template_with_extra_braces(tmp_path, suffix, as_path, parallel):
+    """Histories written to ``{run}/h_{id}`` load back (both layouts)."""
+    folder = tmp_path / "{run}"
+    folder.mkdir()
+    file = folder / f"h_{{id}}.{suffix}"
+    file = file if as_path else str(file)
+    engine = MultiProcessEngine(n_procs=2) if parallel else SingleCoreEngine()
+    options = pypesto.HistoryOptions(trace_record=True, storage_file=file)
+    result = _mp_minimize(file, engine=engine, history_options=options)
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=so.rosen),
+        lb=-2 * np.ones(2),
+        ub=2 * np.ones(2),
+    )
+
+    loaded = optimize.read_results_from_file(
+        problem, pypesto.HistoryOptions(storage_file=file), 2
+    )
+    assert len(loaded.optimize_result) == 2
+    assert loaded.optimize_result[0].fval == pytest.approx(
+        result.optimize_result[0].fval
+    )
+    if parallel:
+        # the caller's unchanged template finds the combined file
+        res = optimize.optimization_result_from_history(file, problem)
+        assert len(res.optimize_result) == 2
+
+
+def test_path_single_hdf5_auto_filename(tmp_path):
+    """A ``Path`` HDF5 history file is reused by ``filename="Auto"``."""
+    file = tmp_path / "h.h5"
+    options = pypesto.HistoryOptions(trace_record=True, storage_file=file)
+    _mp_minimize(
+        file,
+        engine=SingleCoreEngine(),
+        history_options=options,
+        filename="Auto",
+    )
+    assert file.exists()
+    assert len(list(tmp_path.glob("*.h5"))) == 1
+
+
+def test_newer_combined_file_wins(tmp_path):
+    """With a per-start and a combined file holding a start, the newer is read."""
+    file = str(tmp_path / "h_{id}.h5")
+    _mp_minimize(file, n_starts=1, engine=SingleCoreEngine())
+    os.utime(tmp_path / "h_0.h5", (1, 1))
+    result = _mp_minimize(file)
+
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=so.rosen),
+        lb=-2 * np.ones(2),
+        ub=2 * np.ones(2),
+    )
+    loaded = optimize.read_results_from_file(
+        problem, pypesto.HistoryOptions(storage_file=file), 2
+    )
+    n_fval = {r.id: r.n_fval for r in result.optimize_result}
+    assert {r.id: r.n_fval for r in loaded.optimize_result} == n_fval

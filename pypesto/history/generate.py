@@ -9,7 +9,7 @@ from .csv import CsvHistory
 from .hdf5 import Hdf5History
 from .memory import MemoryHistory
 from .options import HistoryOptions
-from .util import HistoryTypeError
+from .util import HistoryTypeError, fill_id_template
 
 
 def create_history(
@@ -38,7 +38,7 @@ def create_history(
             return CountHistory(options=options)
 
     # replace id template in storage file
-    storage_file = options.storage_file.replace("{id}", id)
+    storage_file = fill_id_template(options.storage_file, id)
 
     # evaluate type
     suffix = Path(storage_file).suffix[1:]
