@@ -13,7 +13,7 @@ import numpy as np
 from .. import OptimizeResult, OptimizerResult
 from ..C import OPTIMIZATION, PROBLEM, PROFILING, SAMPLING
 from ..result import ProfilerResult, Result, SampleResult
-from .hdf5 import write_array, write_float_array
+from .hdf5 import write_array, write_float_array, write_group
 
 logger = logging.getLogger(__name__)
 
@@ -201,13 +201,9 @@ class OptimizationResultHDF5Writer:
         sub_group_id = result["id"]
         check_overwrite(g, overwrite, sub_group_id)
         start_grp = g.require_group(sub_group_id)
-        for key in result.keys():
-            if key == "history":
-                continue
-            if isinstance(result[key], np.ndarray):
-                write_array(start_grp, key, result[key])
-            elif result[key] is not None:
-                start_grp.attrs[key] = result[key]
+        write_group(
+            start_grp, {k: v for k, v in result.items() if k != "history"}
+        )
 
 
 class SamplingResultHDF5Writer:
@@ -253,13 +249,7 @@ class SamplingResultHDF5Writer:
             check_overwrite(f, overwrite, SAMPLING)
             results_grp = f.require_group(f"{SAMPLING}/results")
 
-            for key in result.sample_result.keys():
-                if isinstance(result.sample_result[key], np.ndarray):
-                    write_float_array(
-                        results_grp, key, result.sample_result[key]
-                    )
-                elif result.sample_result[key] is not None:
-                    results_grp.attrs[key] = result.sample_result[key]
+            write_group(results_grp, result.sample_result, write_float_array)
             f.flush()
 
 
@@ -318,16 +308,7 @@ class ProfileResultHDF5Writer:
 
         result_grp.attrs["IsNone"] = False
 
-        for key, value in parameter_profile.items():
-            try:
-                if isinstance(value, np.ndarray):
-                    write_float_array(result_grp, key, value)
-                elif value is not None:
-                    result_grp.attrs[key] = value
-            except Exception as e:
-                raise ValueError(
-                    f"Error writing {key} ({value}) to {result_grp}."
-                ) from e
+        write_group(result_grp, parameter_profile, write_float_array)
 
 
 def write_result(
