@@ -776,6 +776,24 @@ def test_write_result_sections_and_existing_section(hdf5_file):
     assert _keys(hdf5_file) == {PROBLEM, OPTIMIZATION, PROFILING}
 
 
+def test_file_opened_once_per_call(hdf5_file, monkeypatch):
+    result = _run("optimize", _rosen_problem())
+    opened = []
+    open_file = h5py.File
+
+    def counting_file(*args, **kwargs):
+        opened.append(args)
+        return open_file(*args, **kwargs)
+
+    monkeypatch.setattr(h5py, "File", counting_file)
+    # fresh file: check_sections returns before opening it
+    write_result(result, hdf5_file, optimize=True)
+    assert len(opened) == 1
+    opened.clear()
+    read_result(hdf5_file, optimize=True)
+    assert len(opened) == 1
+
+
 @pytest.mark.parametrize("use_autosave", [False, True])
 def test_overwrite_replaces_only_its_section(hdf5_file, use_autosave):
     problem = _rosen_problem()
