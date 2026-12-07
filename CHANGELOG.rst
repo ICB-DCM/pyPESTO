@@ -40,6 +40,7 @@ Unreleased
 - Fix failed starts: with ``allow_failed_starts`` their history is finalized with the error message and exit flag -1 (#NNNN)
 - Fix re-running ``minimize`` into an HDF5 history file that already holds one of its ids: raise before the run, with any engine, instead of returning the old run's results or replacing its histories (#NNNN)
 - Fix the ``{id}`` template of history files: fill it the same way when writing and loading, so paths with other braces and ``Path`` storage files work (#NNNN)
+- Deprecate the HDF5 Writer/Reader classes in ``pypesto.store``, use ``write_result`` / ``read_result`` and the new ``write_optimizer_result`` (#NNNN)
 
 0.8.0 (2026-10-30)
 ------------------
