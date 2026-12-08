@@ -243,3 +243,28 @@ def test_prior_startpoints_no_priors():
     assert xs.shape == (20, dim)
     assert np.all(xs >= lb)
     assert np.all(xs <= ub)
+
+
+def test_prior_startpoints_resampling_uses_priors():
+    """Test that points with non-finite fval are resampled from the priors."""
+    from pypesto.objective import NegLogParameterPriors
+    from pypesto.objective.priors import get_parameter_prior_dict
+    from pypesto.startpoint import PriorStartpoints
+
+    # narrow prior around 0 within wide bounds
+    priors = NegLogParameterPriors(
+        [get_parameter_prior_dict(0, "normal", [0.0, 0.1], "lin")]
+    )
+    # non-finite on half of the prior mass, so about half the points resample
+    obj = pypesto.Objective(fun=lambda x: np.nan if x[0] > 0 else x[0] ** 2)
+    problem = pypesto.Problem(
+        objective=obj, lb=[-5.0], ub=[5.0], x_priors_defs=priors
+    )
+
+    xs = PriorStartpoints(use_guesses=False, check_fval=True)(
+        n_starts=50, problem=problem
+    )
+
+    assert np.all(xs <= 0)
+    # uniform resampling would put points far outside the prior mass
+    assert np.all(xs > -1)

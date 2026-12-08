@@ -112,7 +112,11 @@ class CheckedStartpoints(StartpointMethod, ABC):
 
         # check, resample and order startpoints
         xs = self.check_and_resample(
-            xs=xs, lb=lb, ub=ub, objective=problem.objective
+            xs=xs,
+            lb=lb,
+            ub=ub,
+            objective=problem.objective,
+            priors=problem.x_priors,
         )
 
         return xs
