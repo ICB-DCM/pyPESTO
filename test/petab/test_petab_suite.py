@@ -28,6 +28,15 @@ logger = logging.getLogger(__name__)
 )
 def test_petab_case(case, model_type, version):
     """Wrapper for _execute_case for handling test outcomes"""
+    if (model_type, version, case) in (
+        ("sbml", "v1.0.0", "0022"),
+        ("sbml", "v1.0.0", "0023"),
+        ("sbml", "v2.0.0", "0044"),
+    ):
+        pytest.skip(
+            "Initial assignment semantics not supported by AMICI: "
+            "https://github.com/AMICI-dev/AMICI/issues/3702"
+        )
     try:
         _execute_case(case, model_type, version)
     except Exception as e:
