@@ -1190,6 +1190,17 @@ class RoadRunnerObjectiveCreator(ObjectiveCreator):
         sbml_writer = libsbml.SBMLWriter()
         sbml_string = sbml_writer.writeSBMLToString(sbml_document)
         self.rr.load(sbml_string)
+        # PEtab v2 semantics: parameter and condition table values replace
+        # initial assignments of their targets (regenerated below)
+        overridden = set(self.petab_problem.parameter_df.index) | set(
+            self.petab_problem.condition_df.columns
+        )
+        for par_id in (
+            overridden
+            & set(self.rr.model.getGlobalParameterIds())
+            & set(self.rr.getInitialAssignmentIds())
+        ):
+            self.rr.removeInitialAssignment(par_id, forceRegenerate=False)
         self._write_observables_to_model()
 
     def create_parameter_mapping(self):
@@ -1204,13 +1215,37 @@ class RoadRunnerObjectiveCreator(ObjectiveCreator):
             observable_df=self.petab_problem.observable_df,
             model=self.petab_problem.model,
         )
-        # check whether any species in the condition table are assigned
-        species = self.rr.model.getFloatingSpeciesIds()
+        # petab drops estimated parameters with initial assignments from the
+        # mapping, but their initial assignments were removed in fill_model
+        parameter_df = self.petab_problem.parameter_df
+        sbml_model = self.petab_problem.model.sbml_model
+        dropped = [
+            par_id
+            for par_id in parameter_df.index
+            if sbml_model.getParameter(par_id) is not None
+            and sbml_model.getInitialAssignmentBySymbol(par_id) is not None
+        ]
+        for mapping_per_condition in mapping:
+            for i_map, i_scale in ((0, 2), (1, 3)):
+                # an empty preequilibration mapping means no preequilibration
+                if not mapping_per_condition[i_map]:
+                    continue
+                for par_id in dropped:
+                    if par_id not in mapping_per_condition[i_map]:
+                        mapping_per_condition[i_map][par_id] = par_id
+                        mapping_per_condition[i_scale][par_id] = (
+                            parameter_df.loc[par_id, petab.PARAMETER_SCALE]
+                        )
+        # check whether any states (species or rate rule targets) in the
+        # condition table are assigned
+        states = set(self.rr.model.getFloatingSpeciesIds()) | set(
+            self.rr.getRateRuleIds()
+        )
         # overrides in parameter table are handled already
         overrides = [
-            specie
-            for specie in species
-            if specie in self.petab_problem.condition_df.columns
+            state
+            for state in states
+            if state in self.petab_problem.condition_df.columns
         ]
         if not overrides:
             return mapping

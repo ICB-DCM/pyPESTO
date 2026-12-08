@@ -2,16 +2,24 @@
 
 import copy
 import logging
+from types import SimpleNamespace
 
 import benchmark_models_petab as models
+import libsbml
 import numpy as np
+import pandas as pd
 import petab.v1 as petab
 import petabtests
 import pytest
+import roadrunner
 
 import pypesto
 import pypesto.petab
 from pypesto.objective.roadrunner import simulation_to_measurement_df
+from pypesto.objective.roadrunner.roadrunner_calculator import (
+    get_init_parameter_ids,
+    simulate_to_steady_state,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -44,8 +52,6 @@ def test_petab_case(case, model_type, version):
 def _execute_case_rr(case, model_type, version):
     """Run a single PEtab test suite case"""
     case = petabtests.test_id_str(case)
-    if case == "0018" and model_type == "sbml" and version == "v1.0.0":
-        pytest.skip("https://github.com/ICB-DCM/pyPESTO/issues/1597")
     logger.info(f"Case {case}")
 
     # case folder
@@ -185,3 +191,103 @@ def test_multiprocessing():
             for fval in result.optimize_result.fval
         ]
     )
+
+
+def test_initial_values_do_not_leak_between_conditions():
+    """Initial values set for one condition must not change later ones."""
+    case_dir = petabtests.get_case_dir("0018", "sbml", "v1.0.0")
+    petab_problem = petab.Problem.from_yaml(
+        case_dir / petabtests.problem_yaml_name("0018")
+    )
+    # preeq_c0 sets A = 0 and B = 2. preeq_c1 leaves both at their model
+    # values: A from its initial assignment A = a0 = 3, B = b0 = 1. So its
+    # steady state is B = k1 / (k1 + k2) * (A + B) = 0.3 / 0.9 * 4
+    condition_df = petab_problem.condition_df
+    condition_df.loc["preeq_c1"] = condition_df.loc["preeq_c0"]
+    condition_df.loc["preeq_c1", ["A", "B"]] = np.nan
+    petab_problem.parameter_df.loc["a0"] = {
+        petab.PARAMETER_SCALE: petab.LIN,
+        petab.LOWER_BOUND: 0,
+        petab.UPPER_BOUND: 10,
+        petab.NOMINAL_VALUE: 3,
+        petab.ESTIMATE: 0,
+    }
+    condition_df.loc["c1"] = condition_df.loc["c0"]
+    petab_problem.measurement_df = pd.concat(
+        [
+            petab_problem.measurement_df,
+            pd.DataFrame(
+                {
+                    petab.OBSERVABLE_ID: ["obs_b", "obs_b"],
+                    petab.PREEQUILIBRATION_CONDITION_ID: ["preeq_c1"] * 2,
+                    petab.SIMULATION_CONDITION_ID: ["c1"] * 2,
+                    petab.TIME: [0, 10],
+                    petab.MEASUREMENT: [0.1, 0.1],
+                }
+            ),
+        ],
+        ignore_index=True,
+    )
+    objective = (
+        pypesto.petab.PetabImporter(petab_problem, simulator_type="roadrunner")
+        .create_problem()
+        .objective
+    )
+    ret = objective(
+        petab_problem.x_nominal_free_scaled,
+        sensi_orders=(0,),
+        return_dict=True,
+    )
+    simulation_df = simulation_to_measurement_df(
+        ret["simulation_results"], petab_problem.measurement_df
+    )
+    c1_t0 = simulation_df[
+        (simulation_df[petab.SIMULATION_CONDITION_ID] == "c1")
+        & (simulation_df[petab.TIME] == 0)
+    ]
+    assert c1_t0[petab.SIMULATION].tolist() == pytest.approx([4 / 3])
+
+
+@pytest.mark.parametrize(
+    "rules, initial_assignments, expected",
+    [
+        # q = 2 * b with the assignment rule b := k
+        ({"b": "k"}, {"q": "2 * b"}, {"k"}),
+        # a = 2 * b with b = c, both initial assignments
+        ({}, {"a": "2 * b", "b": "c"}, {"c"}),
+    ],
+)
+def test_init_parameter_ids(rules, initial_assignments, expected):
+    """Only parameters that no formula computes are set via init().
+
+    Setting init() of a computed parameter would replace its formula.
+    """
+    document = libsbml.SBMLDocument(3, 2)
+    model = document.createModel()
+    for par_id in {"k", "c"} | set(rules) | set(initial_assignments):
+        parameter = model.createParameter()
+        parameter.setId(par_id)
+        parameter.setValue(1.0)
+        parameter.setConstant(par_id not in rules)
+    for variable, formula in rules.items():
+        rule = model.createAssignmentRule()
+        rule.setVariable(variable)
+        rule.setMath(libsbml.parseL3Formula(formula))
+    for symbol, formula in initial_assignments.items():
+        initial_assignment = model.createInitialAssignment()
+        initial_assignment.setSymbol(symbol)
+        initial_assignment.setMath(libsbml.parseL3Formula(formula))
+    rr = roadrunner.RoadRunner(libsbml.writeSBMLToString(document))
+    petab_problem = SimpleNamespace(model=SimpleNamespace(sbml_model=model))
+
+    assert get_init_parameter_ids(rr, petab_problem) == expected
+
+
+def test_steady_state_of_slow_decay():
+    """A state with a 19 h half-life (in seconds) still reaches 0."""
+    rr = roadrunner.RoadRunner()
+    rr.addParameter("k", 1e-5, False)
+    rr.addParameter("x", 1.0, False)
+    rr.addRateRule("x", "-k * x")
+
+    assert simulate_to_steady_state(rr)[1] == pytest.approx([0], abs=1e-12)
