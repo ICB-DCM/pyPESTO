@@ -268,3 +268,14 @@ def test_prior_startpoints_resampling_uses_priors():
     assert np.all(xs <= 0)
     # uniform resampling would put points far outside the prior mass
     assert np.all(xs > -1)
+
+
+def test_resampling_fails_for_objective_nowhere_finite():
+    """Test that resampling raises instead of looping forever."""
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: np.nan), lb=[-1.0], ub=[1.0]
+    )
+    with pytest.raises(RuntimeError, match="finite"):
+        pypesto.startpoint.UniformStartpoints(check_fval=True)(
+            n_starts=1, problem=problem
+        )

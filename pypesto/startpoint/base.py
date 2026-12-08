@@ -154,6 +154,7 @@ class CheckedStartpoints(StartpointMethod, ABC):
         ub: np.ndarray,
         objective: ObjectiveBase,
         priors: NegLogParameterPriors | None = None,
+        max_iterations: int = 1000,
     ) -> np.ndarray:
         """Check sampled points for fval, grad, and potentially resample ones.
 
@@ -164,6 +165,8 @@ class CheckedStartpoints(StartpointMethod, ABC):
         ub: Upper parameter bound.
         objective: Objective function, for evaluation.
         priors: Parameter priors, if available.
+        max_iterations: Maximum number of resamples per startpoint before
+            raising a RuntimeError.
 
         Returns
         -------
@@ -192,6 +195,7 @@ class CheckedStartpoints(StartpointMethod, ABC):
             fvals[ix] = ret.get(FVAL, np.nan)
 
             # loop until all requested sensis are finite
+            n_resamples = 0
             while True:
                 # discontinue if all requested sensis are finite
                 if (0 not in sensi_orders or np.isfinite(ret[FVAL])) and (
@@ -199,8 +203,15 @@ class CheckedStartpoints(StartpointMethod, ABC):
                 ):
                     break
 
+                if n_resamples >= max_iterations:
+                    raise RuntimeError(
+                        "Could not find a startpoint with finite objective "
+                        f"value/gradient after {max_iterations} resamples."
+                    )
+                n_resamples += 1
+
                 # resample a single point
-                x = self.sample(n_starts=1, lb=lb, ub=ub, priors=priors)
+                x = self.sample(n_starts=1, lb=lb, ub=ub, priors=priors)[0]
 
                 # evaluate candidate
                 objective.initialize()
