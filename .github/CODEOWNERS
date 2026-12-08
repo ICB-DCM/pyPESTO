@@ -8,7 +8,7 @@
 
 # Code
 /pypesto/ensemble/ @ICB-DCM/pypesto-maintainers @dilpath
-/pypesto/hierarchical/ @ICB-DCM/pypesto-maintainers @dweindl
+/pypesto/hierarchical/ @ICB-DCM/pypesto-maintainers @dweindl @Doresic
 /pypesto/objective/julia @ICB-DCM/pypesto-maintainers @vwiela
 /pypesto/objective/amici/ @ICB-DCM/pypesto-maintainers @dweindl @FFroehlich
 /pypesto/objective/jax/ @ICB-DCM/pypesto-maintainers @FFroehlich
