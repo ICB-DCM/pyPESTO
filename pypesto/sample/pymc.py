@@ -75,16 +75,6 @@ def _eval_last_evaluation(
     return last_evaluation
 
 
-# TODO: once Python 3.11 support is dropped, require only ArviZ >=1.1.0
-#  and simplify this helper to `data.posterior.to_dataset()`.
-def _get_posterior_dataset(data: Any) -> Any:
-    """Return posterior as an xarray Dataset across ArviZ versions."""
-    posterior = data.posterior
-    if hasattr(posterior, "to_array"):
-        return posterior
-    return posterior.to_dataset()
-
-
 class PymcObjectiveOp(_PT_OP_BASE):
     """PyTensor wrapper around a (non-normalized) log-probability function."""
 
@@ -149,12 +139,13 @@ class PymcObjectiveWithGradientOp(PymcObjectiveOp):
         )
         outputs[0][0] = np.array(last_evaluation["fval"])
 
-    def grad(self, inputs, g):  # noqa
-        """Calculate the vector-Jacobian product."""
-        # the method that calculates the gradients - it actually returns the
-        # vector-Jacobian product - g[0] is a vector of parameter values
-        (theta,) = inputs  # our parameters
-        return [g[0] * self._log_prob_grad(theta)]
+    def pullback(self, inputs, outputs, cotangents):
+        """Calculate the vector-Jacobian product.
+
+        ``cotangents[0]`` is the gradient w.r.t. the scalar output.
+        """
+        (theta,) = inputs
+        return [cotangents[0] * self._log_prob_grad(theta)]
 
 
 class PymcGradientOp(_PT_OP_BASE):
@@ -323,7 +314,7 @@ class PymcSampler(Sampler):
 
     def get_samples(self) -> McmcPtResult:
         """Convert result from pymc to McmcPtResult."""
-        posterior = _get_posterior_dataset(self.data)
+        posterior = self.data.posterior.to_dataset()
 
         # dimensions
         n_par, n_chain, n_iter = np.asarray(posterior.to_array()).shape
