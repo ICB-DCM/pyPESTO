@@ -22,6 +22,12 @@ logger = logging.getLogger(__name__)
 )
 def test_petab_case(case, model_type, version):
     """Wrapper for _execute_case for handling test outcomes"""
+    if case in ("0022", "0023"):
+        pytest.skip(
+            "Initial assignment semantics not supported by basico: "
+            "https://github.com/PEtab-dev/petab_test_suite/pull/128, "
+            "https://github.com/PEtab-dev/petab_test_suite/pull/130"
+        )
     # FIXME https://github.com/ICB-DCM/pyPESTO/issues/1583
     if model_type == "sbml" and version == "v1.0.0" and case == "0020":
         pytest.xfail(reason="https://github.com/ICB-DCM/pyPESTO/issues/1583")
