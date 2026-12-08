@@ -52,13 +52,15 @@ class ProfileOptions(dict):
         Number of profile points used for regression in regression based
         adaptive profile points proposal.
     reg_order:
-        Polynomial degree for regression-based extrapolation.
+        Maximum polynomial degree for regression-based extrapolation.
         Higher values may cause extrapolation instability.
     correlation_threshold:
-        Minimum absolute correlation coefficient for extrapolating a parameter
-        in regression-based methods. Parameters whose absolute correlation is
-        below this threshold will be kept at their current values instead of
-        extrapolated.
+        Absolute correlation coefficient with the profiled parameter, over
+        the last `reg_points` profile points, that a parameter must exceed to
+        be extrapolated in regression-based methods. Parameters that do not
+        exceed it are kept at their current values. With only a few profile
+        points the correlation is a noisy estimate, so the filter becomes
+        effective as the profile grows.
     adaptive_target_scaling_factor:
         The scaling factor of the next_obj_target in next guess generation.
         Larger values result in larger next_guess step size (must be > 1).

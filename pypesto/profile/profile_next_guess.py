@@ -57,8 +57,8 @@ def next_guess(
         * ``adaptive_step_order_1``: adaptive step size with two-point
           extrapolation based only on the last profile step
           (see :func:`adaptive_step`).
-        * ``adaptive_step_regression``: adaptive step size with regression-based
-          extrapolation using several recent profile points
+        * ``adaptive_step_regression``: adaptive step size with
+          regression-based extrapolation using several recent profile points
           (see :func:`adaptive_step`).
     current_profile:
         The profile which should be computed.

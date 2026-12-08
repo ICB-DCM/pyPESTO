@@ -65,12 +65,9 @@ def parameter_profile(
     next_guess_method:
         Method that creates the next starting point for optimization in profiling.
         One of the ``update_type`` options supported by
-        :func:`pypesto.profile.profile_next_guess.next_guess`.
-        Default: ``"adaptive_step_order_0"`` (adaptive step size, no extrapolation
-        of other parameters). ``"adaptive_step_order_1"`` is a two-point
-        extrapolation based only on the last profile step and is not the same
-        as regression-based extrapolation. More robust than regression-based
-        methods for complex models.
+        :func:`pypesto.profile.profile_next_guess.next_guess`. The default,
+        ``"adaptive_step_order_0"``, only moves the profiled parameter and
+        leaves the other parameters to the optimizer.
     profile_options:
         Various options applied to the profile optimization.
         See :class:`pypesto.profile.options.ProfileOptions`.
