@@ -82,7 +82,7 @@ class AggregatedObjective(ObjectiveBase):
         )
         for key in set(self.__dict__.keys()) - {
             "_objectives",
-            "x_names",
+            "_x_names",
             "_x_indices",
         }:
             other.__dict__[key] = deepcopy(self.__dict__[key])
