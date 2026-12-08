@@ -34,12 +34,6 @@ logger = logging.getLogger(__name__)
 )
 def test_petab_case(case, model_type, version):
     """Wrapper for _execute_case for handling test outcomes"""
-    if case in ("0022", "0023"):
-        pytest.skip(
-            "Initial assignment semantics not supported by RoadRunner: "
-            "https://github.com/PEtab-dev/petab_test_suite/pull/128, "
-            "https://github.com/PEtab-dev/petab_test_suite/pull/130"
-        )
     try:
         _execute_case_rr(case, model_type, version)
     except Exception as e:
