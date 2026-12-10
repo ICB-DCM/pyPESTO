@@ -976,16 +976,16 @@ def test_fvals_of_many_points(boehm):
     assert blowup.fvals(np.array([[0.1], [2.0]]))[1] == np.inf
 
 
-def test_samplers_evaluate_proposals_together():
-    """Parallel tempering and emcee evaluate their proposals as one batch."""
+def decay_problem() -> pypesto.Problem:
+    """The pyPESTO problem of :func:`decay_objective`."""
+    return pypesto.Problem(objective=decay_objective(), lb=[0.01], ub=[10.0])
+
+
+def test_parallel_tempering_evaluates_proposals_together():
+    """Parallel tempering evaluates the proposals of its chains together."""
     import pypesto.sample as sample
 
-    pytest.importorskip("emcee")
-
-    def problem():
-        return pypesto.Problem(
-            objective=decay_objective(), lb=[0.01], ub=[10.0]
-        )
+    problem = decay_problem
 
     def tempering(together: bool, n_chains: int):
         np.random.seed(0)
@@ -1019,7 +1019,13 @@ def test_samplers_evaluate_proposals_together():
         for x_, fval in zip(chain_x[::10], chain_fval[::10], strict=True):
             assert fval == pytest.approx(objective(x_), abs=1e-9)
 
-    # emcee: the walkers as one batch, the same chains as one by one
+
+def test_emcee_evaluates_walkers_together():
+    """Emcee evaluates its walkers as one batch, the same chains."""
+    import pypesto.sample as sample
+
+    pytest.importorskip("emcee")
+    problem = decay_problem
     traces = []
     for sampler_args in [{}, {"vectorize": False}]:
         np.random.seed(0)
