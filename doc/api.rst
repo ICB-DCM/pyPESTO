@@ -16,6 +16,7 @@ API reference
    pypesto.objective.jax
    pypesto.objective.julia
    pypesto.objective.roadrunner
+   pypesto.objective.sbmlsim
    pypesto.optimize
    pypesto.petab
    pypesto.predict

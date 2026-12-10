@@ -1,0 +1,116 @@
+{
+  "problem": "boehm_JProteomeRes2014.yaml",
+  "machine": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
+    "cpus": 20,
+    "python": "3.14.10"
+  },
+  "versions": {
+    "pypesto": "0.8.0",
+    "amici": "1.2.0",
+    "roadrunner": "2.12.0",
+    "sbmlsim_core": "0.76.0+8ea12be9"
+  },
+  "tolerances": {
+    "relative": 1e-08,
+    "absolute": 1e-12
+  },
+  "evaluations": [
+    {
+      "simulator": "amici",
+      "threads": 1,
+      "fval": 138.2219960058121,
+      "fun_ms": 1.0028360449359752,
+      "fun_grad_ms": 10.949820635141805
+    },
+    {
+      "simulator": "roadrunner",
+      "threads": 1,
+      "fval": 138.22199977683633,
+      "fun_ms": 0.7545644248602912,
+      "fun_grad_ms": 8.919633589976002
+    },
+    {
+      "simulator": "sbmlsim",
+      "threads": 1,
+      "fval": 138.22199951276798,
+      "fun_ms": 0.4412473150296137,
+      "fun_grad_ms": 2.8490676201181486
+    },
+    {
+      "simulator": "sbmlsim",
+      "threads": 20,
+      "fval": 138.22199951276798,
+      "fun_ms": 0.5078903748653829,
+      "fun_grad_ms": 2.223145465250127
+    }
+  ],
+  "multistart": [
+    {
+      "simulator": "amici",
+      "engine": "SingleCoreEngine",
+      "processes": 1,
+      "threads": 1,
+      "wall_s": 96.86539421702037,
+      "best_fval": 138.22223440922053,
+      "converged": 4,
+      "n_fval": 7681,
+      "n_grad": 7681
+    },
+    {
+      "simulator": "amici",
+      "engine": "MultiProcessEngine",
+      "processes": 20,
+      "threads": 1,
+      "wall_s": 13.96206805598922,
+      "best_fval": 138.22223440922053,
+      "converged": 4,
+      "n_fval": 7681,
+      "n_grad": 7681
+    },
+    {
+      "simulator": "roadrunner",
+      "engine": "SingleCoreEngine",
+      "processes": 1,
+      "threads": 1,
+      "wall_s": 85.22927029605489,
+      "best_fval": 138.22198076462857,
+      "converged": 7,
+      "n_fval": 6869,
+      "n_grad": 6869
+    },
+    {
+      "simulator": "sbmlsim",
+      "engine": "SingleCoreEngine",
+      "processes": 1,
+      "threads": 20,
+      "wall_s": 37.93053192802472,
+      "best_fval": 138.22210967098272,
+      "converged": 3,
+      "n_fval": 7102,
+      "n_grad": 7102
+    },
+    {
+      "simulator": "sbmlsim",
+      "engine": "MultiProcessEngine",
+      "processes": 20,
+      "threads": 20,
+      "wall_s": 4.182203626027331,
+      "best_fval": 138.22210967098272,
+      "converged": 3,
+      "n_fval": 7102,
+      "n_grad": 7102
+    },
+    {
+      "simulator": "sbmlsim",
+      "engine": "SbmlsimEngine",
+      "processes": 20,
+      "threads": 1,
+      "wall_s": 4.109150518022943,
+      "best_fval": 138.22210967098272,
+      "converged": 3,
+      "n_fval": 7102,
+      "n_grad": 7102
+    }
+  ]
+}

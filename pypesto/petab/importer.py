@@ -30,6 +30,7 @@ from ..C import (
     ORDINAL_OPTIONS,
     PETAB,
     ROADRUNNER,
+    SBMLSIM,
     SEMIQUANTITATIVE,
     SPLINE_APPROXIMATION_OPTIONS,
 )
@@ -48,6 +49,7 @@ from .objective_creator import (
     ObjectiveCreator,
     PetabSimulatorObjectiveCreator,
     RoadRunnerObjectiveCreator,
+    SbmlsimObjectiveCreator,
 )
 from .util import PetabStartpoints, get_petab_non_quantitative_data_types
 
@@ -117,7 +119,7 @@ class PetabImporter:
         simulator_type:
             The type of simulator to use. Depending on this different kinds
             of objectives will be created. Allowed types are 'amici', 'petab',
-            and 'roadrunner'.
+            'roadrunner' and 'sbmlsim'.
         simulator:
             In case of a ``simulator_type == 'petab'``, the simulator object
             has to be provided. Otherwise, the argument is not used.
@@ -406,17 +408,28 @@ class PetabImporter:
         simulator_type:
             The type of simulator to use. Depending on this different kinds
             of objectives will be created. Allowed types are 'amici', 'petab',
-            and 'roadrunner'.
+            'roadrunner' and 'sbmlsim'.
         simulator:
             In case of a ``simulator_type == 'petab'``, the simulator object
             has to be provided. Otherwise the argument is not used.
 
         """
+        if simulator_type == SBMLSIM:
+            if self._hierarchical:
+                raise NotImplementedError(
+                    "Hierarchical optimization is not supported with the "
+                    "'sbmlsim' simulator type."
+                )
+            return SbmlsimObjectiveCreator(
+                petab_problem=self.petab_problem,
+                parameter_scales=self.parameter_scales,
+            )
+
         if isinstance(self.petab_problem, v2.Problem):
             if simulator_type != AMICI:
                 raise ValueError(
-                    "Only 'amici' simulator type is supported for PEtab v2 "
-                    "problems."
+                    "Only the 'amici' and 'sbmlsim' simulator types are "
+                    "supported for PEtab v2 problems."
                 )
             if _is_multi_model(self.petab_problem):
                 return AmiciPetabV2MultiModelObjectiveCreator(

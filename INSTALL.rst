@@ -58,7 +58,7 @@ Upgrade
 -------
 
 If you want to upgrade from an existing previous version, replace
-``install`` by ``ìnstall --upgrade`` in the above commands.
+``install`` by ``install --upgrade`` in the above commands.
 
 
 Install optional packages and external dependencies
@@ -73,6 +73,14 @@ Install optional packages and external dependencies
 
   or, in case of problems, follow the full instructions from the
   `AMICI documentation <https://amici.readthedocs.io/en/latest/python_installation.html>`_.
+
+* PEtab problems can also be simulated with
+  `sbmlsim-core <https://github.com/matthiaskoenig/sbmlsim-core>`_,
+  which compiles SBML models to native code and simulates them in Rust
+  (see :doc:`example/sbmlsim`). It requires Python 3.14 or newer and is
+  installed via::
+
+    pip3 install pypesto[sbmlsim]
 
 * This package inherently supports optimization using the
   `dlib <https://dlib.net/>`__ toolbox.
