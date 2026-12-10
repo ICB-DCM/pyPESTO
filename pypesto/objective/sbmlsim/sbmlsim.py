@@ -74,11 +74,9 @@ class SbmlsimObjective(ObjectiveBase):
 
     Copies of the objective (:func:`copy.deepcopy`) share the compiled
     problem, whose evaluations are thread-safe. Pickling (for
-    :class:`pypesto.engine.SbmlsimEngine` and
     :class:`pypesto.engine.MultiProcessEngine`) compiles the problem again
     in the receiving process, with ``threads`` threads, from the disk cache
-    of sbmlsim-core. :class:`pypesto.engine.SbmlsimEngine` splits the CPUs
-    between processes and these threads.
+    of sbmlsim-core.
 
     Parameters
     ----------
@@ -113,9 +111,9 @@ class SbmlsimObjective(ObjectiveBase):
         sensitivities, and the central differences for a problem whose
         experiments do not carry sensitivities.
     threads:
-        The threads of the thread pool of sbmlsim-core. Defaults to the
-        number of CPUs. :class:`pypesto.engine.SbmlsimEngine` sets it for
-        its processes; use ``1`` with a
+        The threads of the thread pool of sbmlsim-core, which run the
+        simulations of the experiments of an evaluation in parallel.
+        Defaults to the number of CPUs; use ``1`` with a
         :class:`pypesto.engine.MultiProcessEngine` of one process per CPU.
     relative_tolerance, absolute_tolerance:
         The tolerances of the integrator. Default to the ones of the
@@ -217,23 +215,6 @@ class SbmlsimObjective(ObjectiveBase):
         if self.fit_problem.jacobian_of in JACOBIANS:
             self._jacobian_of = self.fit_problem.jacobian_of
         self.cost_offset = self.sbmlsim_problem.cost_offset
-
-    @property
-    def simulations_per_gradient(self) -> int:
-        """Get the simulations of one evaluation of the gradient.
-
-        One per experiment with forward sensitivities, one per experiment
-        and parameter (plus one) with forward differences and two per
-        experiment and parameter (plus one) with central differences.
-        """
-        n_simulations = self.sbmlsim_problem.n_simulations
-        n_parameters = len(self.fit_problem.parameters)
-        jacobian_of = self.fit_problem.jacobian_of
-        if jacobian_of == "sensitivities":
-            return n_simulations
-        if jacobian_of == "central_differences":
-            return n_simulations * (2 * n_parameters + 1)
-        return n_simulations * (n_parameters + 1)
 
     #: Attributes holding the compiled problem, which copies share.
     _NATIVE = ("sbmlsim_problem", "fit_problem")

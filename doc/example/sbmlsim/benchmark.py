@@ -126,26 +126,28 @@ def multistart(
     fides = "fides"
     trf = "scipy_ls_trf"
     rust = "sbmlsim"
+    single = pypesto.engine.SingleCoreEngine()
+    processes = pypesto.engine.MultiProcessEngine(n_procs=n_cpus)
+    # sbmlsim-core on a single core runs the simulations of an evaluation on
+    # all CPUs, in one process per CPU on one thread each
     setups = [
-        ("amici", fides, pypesto.engine.MultiProcessEngine(n_procs=n_cpus)),
-        ("sbmlsim", fides, pypesto.engine.SingleCoreEngine()),
-        # one pool of all CPUs per process: the CPUs are oversubscribed
-        ("sbmlsim", fides, pypesto.engine.MultiProcessEngine(n_procs=n_cpus)),
-        ("sbmlsim", fides, pypesto.engine.SbmlsimEngine()),
-        # the trust region of scipy in python and of sbmlsim-core in Rust,
-        # whose starts run in one call of sbmlsim-core
-        ("amici", trf, pypesto.engine.MultiProcessEngine(n_procs=n_cpus)),
-        ("sbmlsim", trf, pypesto.engine.SbmlsimEngine()),
-        ("sbmlsim", rust, pypesto.engine.SingleCoreEngine()),
-        ("sbmlsim", rust, pypesto.engine.SbmlsimEngine()),
+        ("amici", fides, processes, None),
+        ("sbmlsim", fides, single, None),
+        ("sbmlsim", fides, processes, 1),
+        # the trust region of scipy in python and of sbmlsim-core in Rust
+        ("amici", trf, processes, None),
+        ("sbmlsim", trf, processes, 1),
+        ("sbmlsim", rust, single, None),
+        ("sbmlsim", rust, processes, 1),
     ]
     if optimizers is not None:
         setups = [setup for setup in setups if setup[1] in optimizers]
     x_guesses = None
     rows = []
-    for simulator, optimizer_name, engine in setups:
+    for simulator, optimizer_name, engine, threads in setups:
+        kwargs = {} if threads is None else {"threads": threads}
         try:
-            problem, _ = create_problem(yaml, simulator)
+            problem, _ = create_problem(yaml, simulator, **kwargs)
         except Exception as e:  # a simulator which fails on the problem
             row = {
                 "simulator": simulator,
@@ -218,22 +220,16 @@ def multistart(
         else:
             fvals = np.array(result.optimize_result.fval, dtype=float)
         best = float(np.nanmin(fvals))
-        processes, threads = 1, 1
+        n_procs, threads = 1, 1
         if isinstance(engine, pypesto.engine.MultiProcessEngine):
-            processes = min(engine.n_procs, n_starts)
+            n_procs = min(engine.n_procs, n_starts)
         if simulator == "sbmlsim":
-            objective = simulator_objective(problem)
-            threads = objective.fit_problem.threads
-            if isinstance(engine, pypesto.engine.SbmlsimEngine):
-                if optimizer_name == rust:
-                    processes, threads = 1, n_cpus
-                else:
-                    processes, threads = engine.split(objective, n_starts)
+            threads = simulator_objective(problem).fit_problem.threads
         row = {
             "simulator": simulator,
             "optimizer": optimizer_name,
             "engine": type(engine).__name__,
-            "processes": processes,
+            "processes": n_procs,
             "threads": threads,
             "wall_s": wall,
             "best_fval": best,
@@ -327,14 +323,11 @@ def profiles(yaml: str) -> list[dict]:
     optimizer = optimize.FidesOptimizer(
         options={"maxiter": 1000}, verbose=logging.ERROR
     )
-    setups = [
-        ("amici", pypesto.engine.MultiProcessEngine(n_procs=n_cpus)),
-        ("sbmlsim", pypesto.engine.MultiProcessEngine(n_procs=n_cpus)),
-        ("sbmlsim", pypesto.engine.SbmlsimEngine()),
-    ]
+    engine = pypesto.engine.MultiProcessEngine(n_procs=n_cpus)
+    setups = [("amici", {}), ("sbmlsim", {"threads": 1})]
     rows = []
-    for simulator, engine in setups:
-        problem, x = create_problem(yaml, simulator)
+    for simulator, kwargs in setups:
+        problem, x = create_problem(yaml, simulator, **kwargs)
         problem.set_x_guesses(
             [problem.get_full_vector(x, problem.x_fixed_vals)]
         )
@@ -366,11 +359,6 @@ def profiles(yaml: str) -> list[dict]:
             len(p.x_path[0]) for p in result.profile_result.list[0] if p
         )
         processes, threads = min(n_cpus, problem.dim), 1
-        if simulator == "sbmlsim":
-            objective = simulator_objective(problem)
-            threads = objective.fit_problem.threads
-            if isinstance(engine, pypesto.engine.SbmlsimEngine):
-                processes, threads = engine.split(objective, problem.dim)
         row = {
             "simulator": simulator,
             "engine": type(engine).__name__,

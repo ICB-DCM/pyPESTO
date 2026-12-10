@@ -1,4 +1,4 @@
-"""The optimizer of sbmlsim-core, which runs the starts in Rust."""
+"""The trust region optimizer of sbmlsim-core."""
 
 from __future__ import annotations
 
@@ -45,12 +45,11 @@ class SbmlsimOptimizer(Optimizer):
     Jacobian and the steps of the optimizer all run in sbmlsim-core, without
     Python and the GIL in between.
 
-    With :class:`pypesto.engine.SbmlsimEngine`, the starts of a multi-start
-    optimization run in one call of sbmlsim-core, next to each other on its
-    thread pool, which they share with the simulations of their evaluations:
-    no processes to start, no problem to compile again, and no thread left
-    idle while a start waits for the simulations of another one. Any other
-    engine runs the starts one by one, each in one call.
+    Each start runs in one call of sbmlsim-core, on the threads of the
+    objective, which run the simulations of an evaluation in parallel. The
+    :class:`pypesto.engine.MultiProcessEngine` runs the starts of a
+    multi-start optimization in parallel; give the objective ``threads=1``
+    then if there are at least as many starts as CPUs.
 
     The optimizer searches the parameters on the scales of sbmlsim-core
     (``fit_problem.scales``) within the bounds of the parameter table of the
@@ -77,7 +76,7 @@ class SbmlsimOptimizer(Optimizer):
     def __init__(self, options: dict[str, Any] | None = None):
         super().__init__()
         self.options = dict(options or {})
-        #: The runs of starts which the engine ran together, by their id.
+        #: The runs of sbmlsim-core of the starts being minimized, by id.
         self._runs: dict[str, dict[str, Any]] = {}
 
     def __repr__(self) -> str:
@@ -108,38 +107,18 @@ class SbmlsimOptimizer(Optimizer):
         settings.update(self.options)
         return settings
 
-    def run(
-        self,
-        problem: Problem,
-        starts: list[np.ndarray],
-        fit_problem: Any = None,
-    ) -> list[dict[str, Any]]:
-        """Run the optimizer of sbmlsim-core from starts, next to each other.
+    def _run(self, problem: Problem, x0: np.ndarray) -> dict[str, Any]:
+        """Run the optimizer of sbmlsim-core from a start point.
 
-        Parameters
-        ----------
-        problem:
-            The problem, whose objective is an SbmlsimObjective.
-        starts:
-            The start points, free parameter vectors of ``problem``.
-        fit_problem:
-            The problem of sbmlsim-core to run them on, whose thread pool
-            they share. Defaults to the one of the objective.
-
-        Returns
-        -------
-        The runs of sbmlsim-core, one per start: the optimum ``x`` in the
-        search space of sbmlsim-core, its ``cost``, the ``start_cost``, the
-        ``status``, the counts and the ``seconds``, or the ``error`` of a
-        run which failed.
+        Returns the run of sbmlsim-core: the optimum ``x`` in its search
+        space, its ``cost``, the ``start_cost``, the ``status``, the counts
+        and the ``seconds``, or the ``error`` of a run which failed.
         """
         objective = sbmlsim_objective(problem)
-        points = [
-            objective.to_search(problem.get_full_vector(np.asarray(x0)))[0]
-            for x0 in starts
-        ]
-        fit_problem = fit_problem or objective.fit_problem
-        return fit_problem.optimize(points, self.settings(objective))
+        point = objective.to_search(problem.get_full_vector(np.asarray(x0)))
+        return objective.fit_problem.optimize(
+            [point[0]], self.settings(objective)
+        )[0]
 
     def minimize(
         self,
@@ -151,13 +130,9 @@ class SbmlsimOptimizer(Optimizer):
     ) -> OptimizerResult:
         """Minimize the objective from a start point.
 
-        See :meth:`pypesto.optimize.Optimizer.minimize`. The start ran in
-        sbmlsim-core already when the engine ran it with the other starts.
+        See :meth:`pypesto.optimize.Optimizer.minimize`.
         """
-        if id not in self._runs:
-            sbmlsim_objective(problem)
-            self._runs[id] = self.run(problem, [x0])[0]
-        run = self._runs[id]
+        run = self._runs[id] = self._run(problem, x0)
         try:
             result = self._minimize(
                 problem=problem,

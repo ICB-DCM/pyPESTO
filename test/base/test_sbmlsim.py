@@ -14,7 +14,6 @@ import pypesto
 import pypesto.optimize
 import pypesto.petab
 from pypesto.C import MODE_RES
-from pypesto.engine import SbmlsimEngine
 from pypesto.objective.sbmlsim import SbmlsimObjective, petab_files
 from pypesto.petab.objective_creator import SbmlsimObjectiveCreator
 
@@ -192,19 +191,12 @@ def test_finite_differences(boehm):
         simulator_type="sbmlsim",
     )
     errors = {}
-    for jacobian, simulations_per_parameter in (
-        ("central_differences", 2),
-        ("difference_quotient", 1),
-    ):
+    for jacobian in ("central_differences", "difference_quotient"):
         differences = importer.create_problem(
             jacobian=jacobian, relative_tolerance=RTOL, absolute_tolerance=ATOL
         )
         objective = sbmlsim_objective(differences)
         assert objective.fit_problem.jacobian_of == jacobian
-        n_parameters = len(objective.fit_problem.parameters)
-        assert objective.simulations_per_gradient == (
-            simulations_per_parameter * n_parameters + 1
-        )
         grad_differences = differences.objective(x, sensi_orders=(1,))
         errors[jacobian] = np.abs(grad_differences - grad).max()
 
@@ -390,47 +382,6 @@ def test_failed_simulation():
     assert np.all(np.isnan(grad))
     res = objective(np.array([2.0]), sensi_orders=(0,), mode=MODE_RES)
     assert np.all(np.isnan(res))
-
-
-def test_engine_split(boehm):
-    """The engine gives the CPUs to the tasks first, then to the threads."""
-    problem, _ = boehm
-    objective = sbmlsim_objective(problem)
-    n_cpus = SbmlsimEngine().split(objective, 1_000)[0]
-    # one experiment of Boehm: one simulation per gradient
-    assert SbmlsimEngine().split(objective, 1_000) == (n_cpus, 1)
-    assert SbmlsimEngine().split(objective, 1) == (1, 1)
-    assert SbmlsimEngine(n_procs=2, threads=3).split(objective, 1_000) == (
-        2,
-        3,
-    )
-
-
-def test_engine(boehm):
-    """The engine gives the results of a single process."""
-    problem, _ = boehm
-    problem = copy.deepcopy(problem)
-    start_points = [problem.get_full_vector(problem.get_startpoints(1))] * 4
-    problem.set_x_guesses(np.vstack(start_points))
-    optimizer = pypesto.optimize.FidesOptimizer(verbose=logging.ERROR)
-
-    single = pypesto.optimize.minimize(
-        problem=problem,
-        optimizer=optimizer,
-        n_starts=1,
-        engine=pypesto.engine.SingleCoreEngine(),
-        progress_bar=False,
-    )
-    result = pypesto.optimize.minimize(
-        problem=problem,
-        optimizer=optimizer,
-        n_starts=4,
-        engine=SbmlsimEngine(n_procs=2),
-        progress_bar=False,
-    )
-    assert result.optimize_result.fval == pytest.approx(
-        [single.optimize_result.fval[0]] * 4, rel=1e-12
-    )
 
 
 DECAY_MODEL = """<?xml version="1.0" encoding="UTF-8"?>
@@ -827,43 +778,8 @@ def test_importer_of_sbmlsim(boehm):
         )
 
 
-def test_engine_tasks(boehm):
-    """The engine runs no tasks, the tasks of one process, and refuses others."""
-    problem, x = boehm
-    engine = SbmlsimEngine(n_procs=1)
-    assert engine.execute([]) == []
-
-    objective = sbmlsim_objective(problem)
-
-    class Evaluation(pypesto.engine.Task):
-        """The objective function of a problem at the point of Boehm."""
-
-        def __init__(self, problem):
-            super().__init__()
-            self.problem = problem
-
-        def execute(self):
-            return self.problem.objective(x)
-
-    results = engine.execute([Evaluation(problem)] * 2)
-    assert results == [problem.objective(x)] * 2
-    with pytest.raises(ValueError, match="requires tasks with an"):
-        engine.execute(
-            [
-                Evaluation(
-                    pypesto.Problem(
-                        objective=pypesto.Objective(fun=lambda x: 0.0),
-                        lb=[0.0],
-                        ub=[1.0],
-                    )
-                )
-            ]
-        )
-    del objective
-
-
 def test_sbmlsim_optimizer(boehm):
-    """The starts of the optimizer of sbmlsim-core run together in Rust."""
+    """The starts of the optimizer of sbmlsim-core run in parallel processes."""
     problem, x = boehm
     problem = copy.deepcopy(problem)
     rng = np.random.default_rng(0)
@@ -877,7 +793,7 @@ def test_sbmlsim_optimizer(boehm):
         problem=problem,
         optimizer=optimizer,
         n_starts=4,
-        engine=SbmlsimEngine(threads=4),
+        engine=pypesto.engine.MultiProcessEngine(n_procs=2),
         progress_bar=False,
     )
     alone = pypesto.optimize.minimize(
@@ -893,7 +809,7 @@ def test_sbmlsim_optimizer(boehm):
         sorted(alone.optimize_result.list, key=lambda r: r.id),
         strict=True,
     ):
-        # a run of a start is the same on its own and beside the others
+        # a run of a start is the same in its own process and in this one
         assert np.array_equal(a.x, b.x)
         assert a.fval == b.fval
         assert a.x.size == problem.dim_full
@@ -915,7 +831,7 @@ def test_sbmlsim_optimizer(boehm):
     assert not optimizer._runs
 
 
-def test_sbmlsim_optimizer_refusals(boehm):
+def test_sbmlsim_optimizer_refusals(boehm, monkeypatch):
     """The optimizer refuses objectives and fixed parameters it cannot run."""
     problem, x = boehm
     optimizer = pypesto.optimize.SbmlsimOptimizer()
@@ -942,7 +858,6 @@ def test_sbmlsim_optimizer_refusals(boehm):
         problem=blowup,
         optimizer=optimizer,
         n_starts=2,
-        engine=SbmlsimEngine(),
         progress_bar=False,
     )
     flags = {r.id: r.exitflag for r in result.optimize_result.list}
@@ -950,7 +865,11 @@ def test_sbmlsim_optimizer_refusals(boehm):
     failed = next(r for r in result.optimize_result.list if r.id == "1")
     assert "simulation of the optimum failed" in failed.message
     # a run which sbmlsim-core failed
-    optimizer._runs["0"] = {"error": "the run failed", "x": np.array([0.1])}
+    monkeypatch.setattr(
+        optimizer,
+        "_run",
+        lambda problem, x0: {"error": "the run failed", "x": x0},
+    )
     result = optimizer.minimize(
         blowup,
         x0=np.array([0.1]),
