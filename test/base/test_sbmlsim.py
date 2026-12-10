@@ -163,8 +163,46 @@ def test_parameter_scales():
         assert grad == pytest.approx(grad_lin, rel=1e-8)
 
 
+def test_finite_differences(boehm):
+    """The gradients of finite differences approximate the sensitivities.
+
+    The central differences are exact to the square of their step, the
+    forward differences only to their step, which is the size of the
+    gradient close to an optimum.
+    """
+    problem, x = boehm
+    grad = problem.objective(x, sensi_orders=(1,))
+    importer = pypesto.petab.PetabImporter(
+        petab.Problem.from_yaml(
+            models.get_problem_yaml_path("Boehm_JProteomeRes2014")
+        ),
+        simulator_type="sbmlsim",
+    )
+    errors = {}
+    for jacobian, simulations_per_parameter in (
+        ("central_differences", 2),
+        ("difference_quotient", 1),
+    ):
+        differences = importer.create_problem(
+            jacobian=jacobian, relative_tolerance=RTOL, absolute_tolerance=ATOL
+        )
+        objective = sbmlsim_objective(differences)
+        assert objective.fit_problem.jacobian_of == jacobian
+        n_parameters = len(objective.fit_problem.parameters)
+        assert objective.simulations_per_gradient == (
+            simulations_per_parameter * n_parameters + 1
+        )
+        grad_differences = differences.objective(x, sensi_orders=(1,))
+        errors[jacobian] = np.abs(grad_differences - grad).max()
+
+    # relative to the largest entry, as some entries are close to zero
+    scale = np.abs(grad).max()
+    assert errors["central_differences"] < 1e-2 * scale
+    assert errors["central_differences"] < errors["difference_quotient"] / 50
+
+
 def test_finite_differences_where_sensitivities_are_refused(caplog):
-    """A model with discontinuities has derivatives of forward differences."""
+    """A model with discontinuities has derivatives of central differences."""
     petab_problem = petab.Problem.from_yaml(
         models.get_problem_yaml_path("Weber_BMC2015")
     )
@@ -174,7 +212,7 @@ def test_finite_differences_where_sensitivities_are_refused(caplog):
     problem = importer.create_problem()
     assert (
         sbmlsim_objective(problem).fit_problem.jacobian_of
-        == "difference_quotient"
+        == "central_differences"
     )
     with pytest.raises(Exception, match="sensitivities"):
         importer.create_problem(jacobian="sensitivities")
@@ -185,7 +223,7 @@ def test_finite_differences_where_sensitivities_are_refused(caplog):
         unpickled = pickle.loads(  # noqa: S301
             pickle.dumps(sbmlsim_objective(problem))
         )
-    assert unpickled.fit_problem.jacobian_of == "difference_quotient"
+    assert unpickled.fit_problem.jacobian_of == "central_differences"
     assert not caplog.records
 
 

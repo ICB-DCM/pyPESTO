@@ -36,8 +36,9 @@ class SbmlsimEngine(Engine):
       as many starts as CPUs runs one process per CPU with one thread each.
     * The CPUs the tasks leave are threads of sbmlsim-core, ``n_cpus //
       n_procs`` per process, as many as an evaluation of the gradient has
-      simulations: one per experiment with forward sensitivities, one per
-      experiment and parameter (plus one) with finite differences. A
+      simulations: one per experiment with forward sensitivities,
+      ``2 k + 1`` per experiment of ``k`` parameters with central
+      differences (``k + 1`` with forward differences). A
       profile of three parameters on 24 CPUs runs three processes with up
       to eight threads each.
     * A single task runs in the calling process, without pickling, on the

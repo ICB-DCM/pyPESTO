@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: The jacobians sbmlsim-core gives, see :class:`SbmlsimObjective`.
-JACOBIANS = ("sensitivities", "difference_quotient")
+JACOBIANS = ("sensitivities", "central_differences", "difference_quotient")
 
 
 class SbmlsimObjective(ObjectiveBase):
@@ -69,7 +69,7 @@ class SbmlsimObjective(ObjectiveBase):
     accurate to the tolerances of the integrator. sbmlsim-core gives no
     sensitivities for experiments with events, discontinuities (e.g.
     ``piecewise``), algebraic rules or delays: the derivatives of such a
-    problem are forward differences, with a warning.
+    problem are central differences, with a warning.
 
     Copies of the objective (:func:`copy.deepcopy`) share the compiled
     problem, whose evaluations are thread-safe. Pickling (for
@@ -103,11 +103,14 @@ class SbmlsimObjective(ObjectiveBase):
         The names of the parameters. Defaults to ``x_ids``.
     jacobian:
         Where the derivatives come from: ``'sensitivities'``, the forward
-        sensitivities, accurate to the tolerances of the integrator, or
-        ``'difference_quotient'``, forward differences over a relative step
-        of ``1e-3``. By default, the forward sensitivities, and the forward
-        differences for a problem whose experiments do not carry
-        sensitivities.
+        sensitivities, accurate to the tolerances of the integrator,
+        ``'central_differences'``, central differences over a relative step
+        of ``1e-3`` (accurate to about ``1e-6``, two simulations per
+        parameter and experiment), or ``'difference_quotient'``, forward
+        differences over the same step (accurate to about ``1e-3``, one
+        simulation per parameter and experiment). By default, the forward
+        sensitivities, and the central differences for a problem whose
+        experiments do not carry sensitivities.
     threads:
         The threads of the thread pool of sbmlsim-core. Defaults to the
         number of CPUs. :class:`pypesto.engine.SbmlsimEngine` sets it for
@@ -204,11 +207,11 @@ class SbmlsimObjective(ObjectiveBase):
                 raise
             logger.warning(
                 "sbmlsim-core gives no forward sensitivities for this "
-                "problem (%s); the derivatives are forward differences.",
+                "problem (%s); the derivatives are central differences.",
                 err,
             )
             self.fit_problem = self.sbmlsim_problem.fit_problem(
-                threads=self.threads, jacobian="difference_quotient"
+                threads=self.threads, jacobian="central_differences"
             )
         if self.fit_problem.jacobian_of in JACOBIANS:
             self._jacobian_of = self.fit_problem.jacobian_of
@@ -219,12 +222,17 @@ class SbmlsimObjective(ObjectiveBase):
         """Get the simulations of one evaluation of the gradient.
 
         One per experiment with forward sensitivities, one per experiment
-        and parameter (plus one) with finite differences.
+        and parameter (plus one) with forward differences and two per
+        experiment and parameter (plus one) with central differences.
         """
         n_simulations = self.sbmlsim_problem.n_simulations
-        if self.fit_problem.jacobian_of == "sensitivities":
+        n_parameters = len(self.fit_problem.parameters)
+        jacobian_of = self.fit_problem.jacobian_of
+        if jacobian_of == "sensitivities":
             return n_simulations
-        return n_simulations * (len(self.fit_problem.parameters) + 1)
+        if jacobian_of == "central_differences":
+            return n_simulations * (2 * n_parameters + 1)
+        return n_simulations * (n_parameters + 1)
 
     #: Attributes holding the compiled problem, which copies share.
     _NATIVE = ("sbmlsim_problem", "fit_problem")
