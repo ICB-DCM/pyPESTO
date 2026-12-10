@@ -13,6 +13,7 @@ from typing import (
     Any,
 )
 
+import numpy as np
 import pandas as pd
 import petab.v1 as petab
 
@@ -379,11 +380,17 @@ class PetabImporter:
     def _scale(
         self, x_ids: Sequence[str], values: Sequence[float]
     ) -> list[float]:
-        """Scale PEtab v2 parameter values according to `parameter_scales`."""
-        return [
-            petab.scale(value, self.parameter_scales.get(x_id, petab.LIN))
-            for x_id, value in zip(x_ids, values, strict=True)
-        ]
+        """Scale PEtab v2 parameter values according to `parameter_scales`.
+
+        A bound of zero is ``-inf`` on a logarithmic scale, without the
+        warning of the division by zero which ``petab.scale`` gives for
+        ``log`` (and not for ``log10``).
+        """
+        with np.errstate(divide="ignore"):
+            return [
+                petab.scale(value, self.parameter_scales.get(x_id, petab.LIN))
+                for x_id, value in zip(x_ids, values, strict=True)
+            ]
 
     def create_startpoint_method(self, **kwargs) -> StartpointMethod:
         """Create a startpoint method.

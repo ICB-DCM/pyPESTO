@@ -26,6 +26,15 @@ RTOL = 1e-10
 ATOL = 1e-12
 
 
+def derivative_of_scale(scale: str, p: float) -> float:
+    """The derivative of a parameter on `scale` in its linear value `p`."""
+    if scale == "log":
+        return 1 / p
+    if scale == "log10":
+        return 1 / (p * np.log(10))
+    return 1.0
+
+
 def sbmlsim_objective(problem: pypesto.Problem) -> SbmlsimObjective:
     """Get the sbmlsim-core objective of a problem, without its priors."""
     for objective in getattr(
@@ -43,6 +52,11 @@ def sbmlsim_objective(problem: pypesto.Problem) -> SbmlsimObjective:
         for version in ("v1.0.0", "v2.0.0")
         for case in petabtests.get_cases(format_="sbml", version=version)
     ],
+)
+# the conversion of a v1 case with a log10-transformed observable says how it
+# converts it
+@pytest.mark.filterwarnings(
+    "ignore:PEtab v2 does not support log10-transformed observables"
 )
 def test_petab_case(case, version):
     """The log-likelihood of every case of the PEtab test suite."""
@@ -150,9 +164,7 @@ def test_parameter_scales():
         # back to linear scale by the chain rule
         dx_dp = np.array(
             [
-                {"lin": 1.0, "log": 1 / p, "log10": 1 / (p * np.log(10))}[
-                    scales.get(x_id, "lin")
-                ]
+                derivative_of_scale(scales.get(x_id, "lin"), p)
                 for x_id, p in zip(x_ids, values, strict=True)
             ]
         )
@@ -201,28 +213,95 @@ def test_finite_differences(boehm):
     assert errors["central_differences"] < errors["difference_quotient"] / 50
 
 
-def test_finite_differences_where_sensitivities_are_refused(caplog):
-    """A model with discontinuities has derivatives of central differences."""
-    petab_problem = petab.Problem.from_yaml(
-        models.get_problem_yaml_path("Weber_BMC2015")
-    )
+def test_sensitivities_across_events_and_discontinuities():
+    """The sensitivities of a model with discontinuities are its gradient.
+
+    Weber_BMC2015 switches its inputs on with a ``piecewise`` of the time,
+    after a pre-equilibration: its gradient agrees with the central
+    differences of the objective function.
+    """
     importer = pypesto.petab.PetabImporter(
-        petab_problem, simulator_type="sbmlsim"
+        petab.Problem.from_yaml(models.get_problem_yaml_path("Weber_BMC2015")),
+        simulator_type="sbmlsim",
     )
-    problem = importer.create_problem()
-    assert (
-        sbmlsim_objective(problem).fit_problem.jacobian_of
-        == "central_differences"
-    )
+    gradients = {}
+    for jacobian in ("sensitivities", "central_differences"):
+        problem = importer.create_problem(
+            jacobian=jacobian, relative_tolerance=RTOL, absolute_tolerance=ATOL
+        )
+        assert sbmlsim_objective(problem).fit_problem.jacobian_of == jacobian
+        x = problem.get_reduced_vector(
+            np.asarray(importer.petab_problem.x_nominal_scaled)
+        )
+        gradients[jacobian] = problem.objective(x, sensi_orders=(1,))
+
+    grad = gradients["sensitivities"]
+    error = np.abs(gradients["central_differences"] - grad).max()
+    assert error < 1e-2 * np.abs(grad).max()
+
+
+DELAY_MODEL = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="delayed">
+    <listOfParameters>
+      <parameter id="x" value="1" constant="false"/>
+      <parameter id="k" value="0.5" constant="true"/>
+    </listOfParameters>
+    <listOfRules>
+      <rateRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><times/><cn>-1</cn><ci>k</ci><apply>
+          <csymbol encoding="text" definitionURL="http://www.sbml.org/sbml/symbols/delay">delay</csymbol>
+          <ci>x</ci><cn>1</cn></apply></apply></math></rateRule>
+    </listOfRules>
+  </model>
+</sbml>"""
+
+
+def delay_files() -> dict[str, bytes]:
+    """A PEtab v2 problem of x' = -k x(t - 1), a delay."""
+    return {
+        **blowup_files(),
+        "problem.yaml": (
+            b"format_version: 2.0.0\n"
+            b"parameter_files: [parameters.tsv]\n"
+            b"model_files:\n  delayed: {location: model.xml, language: sbml}\n"
+            b"observable_files: [observables.tsv]\n"
+            b"measurement_files: [measurements.tsv]\n"
+        ),
+        "model.xml": DELAY_MODEL.encode(),
+        "measurements.tsv": (
+            b"observableId\ttime\tmeasurement\nobs_x\t1\t0.6\nobs_x\t3\t0.2\n"
+        ),
+    }
+
+
+def test_finite_differences_where_sensitivities_are_refused(caplog):
+    """A model with a delay has derivatives of central differences."""
+    with caplog.at_level(logging.WARNING):
+        objective = SbmlsimObjective(
+            delay_files(), "problem.yaml", x_scales=["lin"]
+        )
+    assert objective.fit_problem.jacobian_of == "central_differences"
+    assert any("sensitivities" in r.getMessage() for r in caplog.records)
     with pytest.raises(Exception, match="sensitivities"):
-        importer.create_problem(jacobian="sensitivities")
+        SbmlsimObjective(
+            delay_files(),
+            "problem.yaml",
+            x_scales=["lin"],
+            jacobian="sensitivities",
+        )
+
+    # the central differences approximate the derivative of the objective
+    x = np.array([0.5])
+    grad = objective(x, sensi_orders=(1,))
+    h = 1e-5
+    fd = (objective(x + h) - objective(x - h)) / (2 * h)
+    assert grad == pytest.approx(fd, rel=1e-4)
 
     # a pickled copy builds the differences right away, without a warning
     caplog.clear()
     with caplog.at_level(logging.WARNING):
-        unpickled = pickle.loads(  # noqa: S301
-            pickle.dumps(sbmlsim_objective(problem))
-        )
+        unpickled = pickle.loads(pickle.dumps(objective))  # noqa: S301
     assert unpickled.fit_problem.jacobian_of == "central_differences"
     assert not caplog.records
 

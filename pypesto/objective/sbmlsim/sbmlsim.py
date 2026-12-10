@@ -66,10 +66,11 @@ class SbmlsimObjective(ObjectiveBase):
     approximation of the Hessian (the Fisher information matrix of the
     residuals). By default, the derivatives come from the forward
     sensitivities of the experiments,
-    accurate to the tolerances of the integrator. sbmlsim-core gives no
-    sensitivities for experiments with events, discontinuities (e.g.
-    ``piecewise``), algebraic rules or delays: the derivatives of such a
-    problem are central differences, with a warning.
+    accurate to the tolerances of the integrator, which sbmlsim-core carries
+    across events, discontinuities (e.g. ``piecewise``) and steady states.
+    It gives no sensitivities for experiments with algebraic rules or
+    delays: the derivatives of such a problem are central differences, with
+    a warning.
 
     Copies of the objective (:func:`copy.deepcopy`) share the compiled
     problem, whose evaluations are thread-safe. Pickling (for
