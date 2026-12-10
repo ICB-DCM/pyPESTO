@@ -655,6 +655,21 @@ class PetabImporter:
             kwargs.pop("simulator_type", self.simulator_type),
             kwargs.pop("simulator", self.simulator),
         )
+        if isinstance(
+            objective_constructor,
+            (
+                PetabSimulatorObjectiveCreator,
+                RoadRunnerObjectiveCreator,
+                SbmlsimObjectiveCreator,
+            ),
+        ):
+            # these creators take none of the arguments of AMICI
+            if model is not None or solver is not None or edatas is not None:
+                raise TypeError(
+                    "`model`, `solver` and `edatas` are arguments of the "
+                    "AMICI objective creators only."
+                )
+            return objective_constructor.create_objective(**kwargs)
         return objective_constructor.create_objective(
             model=model,
             solver=solver,

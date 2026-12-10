@@ -308,6 +308,15 @@ class SbmlsimObjective(ObjectiveBase):
         """See :class:`ObjectiveBase` documentation."""
         return super().__call__(x, sensi_orders, mode, return_dict, **kwargs)
 
+    @property
+    def estimated_indices(self) -> list[int]:
+        """The positions of the parameters the PEtab problem estimates in x.
+
+        In the order of the parameters of sbmlsim-core; every other entry of
+        a parameter vector is fixed in the PEtab problem.
+        """
+        return self._index.tolist()
+
     def to_search(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Map a parameter vector to the search space of sbmlsim-core.
 

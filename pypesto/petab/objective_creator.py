@@ -49,7 +49,7 @@ from ..objective.roadrunner import (
     RoadRunnerCalculator,
     RoadRunnerObjective,
 )
-from ..predict import AmiciPredictor
+from ..predict import AmiciPredictor, SbmlsimPredictor
 from ..result import PredictionResult
 from .util import get_petab_non_quantitative_data_types
 
@@ -1356,4 +1356,29 @@ class SbmlsimObjectiveCreator(ObjectiveCreator):
             x_ids=x_ids,
             x_scales=x_scales,
             **kwargs,
+        )
+
+    def create_predictor(
+        self,
+        objective: SbmlsimObjective | None = None,
+        output_ids: Sequence[str] | None = None,
+        condition_ids: Sequence[str] | None = None,
+    ) -> SbmlsimPredictor:
+        """Create a :class:`pypesto.predict.SbmlsimPredictor`.
+
+        Parameters
+        ----------
+        objective:
+            The objective whose problem is simulated. Defaults to a new one
+            of :meth:`create_objective`.
+        output_ids:
+            The observables to predict, see
+            :class:`pypesto.predict.SbmlsimPredictor`.
+        condition_ids:
+            The identifiers of the experiments of the prediction.
+        """
+        if objective is None:
+            objective = self.create_objective()
+        return SbmlsimPredictor(
+            objective, output_ids=output_ids, condition_ids=condition_ids
         )

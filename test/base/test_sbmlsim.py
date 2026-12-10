@@ -15,7 +15,8 @@ import pypesto.optimize
 import pypesto.petab
 from pypesto.C import MODE_RES
 from pypesto.engine import SbmlsimEngine
-from pypesto.objective.sbmlsim import SbmlsimObjective
+from pypesto.objective.sbmlsim import SbmlsimObjective, petab_files
+from pypesto.petab.objective_creator import SbmlsimObjectiveCreator
 
 pytest.importorskip("sbmlsim_core")
 petabtests = pytest.importorskip("petabtests")
@@ -314,6 +315,7 @@ def test_copy_and_pickle(boehm):
     copied = copy.deepcopy(objective)
     assert copied.fit_problem is objective.fit_problem
     assert copied(x) == objective(x)
+    assert objective.__deepcopy__().fit_problem is objective.fit_problem
 
     unpickled = pickle.loads(pickle.dumps(objective))  # noqa: S301
     assert unpickled.fit_problem is not objective.fit_problem
@@ -415,3 +417,432 @@ def test_engine(boehm):
     assert result.optimize_result.fval == pytest.approx(
         [single.optimize_result.fval[0]] * 4, rel=1e-12
     )
+
+
+DECAY_MODEL = """<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+  <model id="decay">
+    <listOfParameters>
+      <parameter id="x" value="1" constant="false"/>
+      <parameter id="k" value="0.5" constant="true"/>
+    </listOfParameters>
+    <listOfRules>
+      <rateRule variable="x"><math xmlns="http://www.w3.org/1998/Math/MathML">
+        <apply><times/><cn>-1</cn><ci>k</ci><ci>x</ci></apply></math></rateRule>
+    </listOfRules>
+  </model>
+</sbml>"""
+
+
+def decay_files() -> dict[str, bytes]:
+    """A PEtab v2 problem of x' = -k x, x(0) = 1 or 2 in two experiments.
+
+    Two observables, ``x`` and ``2 x``, which the experiments measure at
+    different times, so not every observable is measured at every time of
+    an experiment.
+    """
+    return {
+        "problem.yaml": (
+            b"format_version: 2.0.0\n"
+            b"parameter_files: [parameters.tsv]\n"
+            b"model_files:\n  decay: {location: model.xml, language: sbml}\n"
+            b"observable_files: [observables.tsv]\n"
+            b"measurement_files: [measurements.tsv]\n"
+            b"condition_files: [conditions.tsv]\n"
+            b"experiment_files: [experiments.tsv]\n"
+        ),
+        "model.xml": DECAY_MODEL.encode(),
+        "observables.tsv": (
+            b"observableId\tobservableFormula\tnoiseFormula\n"
+            b"obs_x\tx\t0.1\n"
+            b"obs_2x\t2 * x\t0.2\n"
+        ),
+        "conditions.tsv": (
+            b"conditionId\ttargetId\ttargetValue\nlow\tx\t1\nhigh\tx\t2\n"
+        ),
+        "experiments.tsv": (
+            b"experimentId\ttime\tconditionId\n"
+            b"e_low\t0\tlow\n"
+            b"e_high\t0\thigh\n"
+        ),
+        "measurements.tsv": (
+            b"observableId\texperimentId\ttime\tmeasurement\n"
+            b"obs_x\te_low\t1\t0.6\n"
+            b"obs_x\te_low\t2\t0.4\n"
+            b"obs_2x\te_low\t2\t0.7\n"
+            b"obs_x\te_high\t1\t1.2\n"
+            b"obs_2x\te_high\t3\t0.9\n"
+        ),
+        "parameters.tsv": (
+            b"parameterId\tlowerBound\tupperBound\tnominalValue\testimate\n"
+            b"k\t0.01\t10\t0.5\ttrue\n"
+        ),
+    }
+
+
+def decay_objective() -> SbmlsimObjective:
+    """The objective of :func:`decay_files`, on linear scale."""
+    return SbmlsimObjective(
+        decay_files(),
+        "problem.yaml",
+        x_scales=["lin"],
+        relative_tolerance=RTOL,
+        absolute_tolerance=ATOL,
+    )
+
+
+def normal_llh(measurement: float, simulation: float, sigma: float) -> float:
+    """The log density of a normal noise."""
+    return (
+        -0.5 * np.log(2 * np.pi * sigma**2)
+        - 0.5 * ((measurement - simulation) / sigma) ** 2
+    )
+
+
+def test_predictor():
+    """The predictions of the experiments of a problem are its solution."""
+    from pypesto.predict import SbmlsimPredictor
+
+    k = 0.7
+    predictor = SbmlsimPredictor(decay_objective())
+    assert predictor.x_names == ["k"]
+    assert predictor.output_ids == ["obs_x", "obs_2x"]
+    assert predictor.condition_ids == ["e_low", "e_high"]
+
+    prediction = predictor(
+        np.array([k]),
+        sensi_orders=(0, 1),
+        include_llh_weights=True,
+        include_sigmay=True,
+    )
+    assert prediction.condition_ids == ["e_low", "e_high"]
+    low, high = prediction.conditions
+
+    def x(x0, t):
+        return x0 * np.exp(-k * t)
+
+    def dx_dk(x0, t):
+        return -t * x0 * np.exp(-k * t)
+
+    nan = np.nan
+    # an observable at a time at which its experiment does not measure it
+    # is not simulated
+    np.testing.assert_array_equal(low.timepoints, [1.0, 2.0])
+    np.testing.assert_allclose(
+        low.output, [[x(1, 1), nan], [x(1, 2), 2 * x(1, 2)]], rtol=1e-8
+    )
+    np.testing.assert_array_equal(high.timepoints, [1.0, 3.0])
+    np.testing.assert_allclose(
+        high.output, [[x(2, 1), nan], [nan, 2 * x(2, 3)]], rtol=1e-8
+    )
+    assert low.output_ids == ["obs_x", "obs_2x"]
+    assert low.x_names == ["k"]
+
+    # the central differences of the outputs
+    assert low.output_sensi.shape == (2, 1, 2)
+    np.testing.assert_allclose(
+        low.output_sensi[:, 0, :],
+        [[dx_dk(1, 1), nan], [dx_dk(1, 2), 2 * dx_dk(1, 2)]],
+        rtol=1e-5,
+    )
+    np.testing.assert_allclose(
+        high.output_sensi[:, 0, :],
+        [[dx_dk(2, 1), nan], [nan, 2 * dx_dk(2, 3)]],
+        rtol=1e-5,
+    )
+
+    # the log-likelihood of every experiment, and the noise of its outputs
+    assert low.output_weight == pytest.approx(
+        normal_llh(0.6, x(1, 1), 0.1)
+        + normal_llh(0.4, x(1, 2), 0.1)
+        + normal_llh(0.7, 2 * x(1, 2), 0.2),
+        abs=1e-6,
+    )
+    assert high.output_weight == pytest.approx(
+        normal_llh(1.2, x(2, 1), 0.1) + normal_llh(0.9, 2 * x(2, 3), 0.2),
+        abs=1e-6,
+    )
+    np.testing.assert_array_equal(low.output_sigmay, [[0.1, nan], [0.1, 0.2]])
+
+    # without sensitivities, weights and noise
+    plain = predictor(np.array([k])).conditions[0]
+    assert plain.output_sensi is None
+    assert plain.output_weight is None
+    assert plain.output_sigmay is None
+    only_sensi = predictor(np.array([k]), sensi_orders=(1,)).conditions[0]
+    assert only_sensi.output is None
+    assert only_sensi.output_sensi is not None
+
+
+def test_predictor_outputs_and_conditions(tmp_path):
+    """The outputs and the conditions a predictor is asked for."""
+    from pypesto.predict import SbmlsimPredictor
+
+    objective = decay_objective()
+    predictor = SbmlsimPredictor(
+        objective, output_ids=["obs_2x"], condition_ids=["low", "high"]
+    )
+    prediction = predictor(np.array([0.5]))
+    assert prediction.condition_ids == ["low", "high"]
+    low, high = prediction.conditions
+    # the timepoints are the ones of every measurement of the experiment
+    np.testing.assert_array_equal(low.timepoints, [1.0, 2.0])
+    assert np.isnan(low.output[0, 0])
+    assert low.output[1, 0] == pytest.approx(2 * np.exp(-1.0), rel=1e-8)
+    assert high.output.shape == (2, 1)
+
+    predictor_all = SbmlsimPredictor(objective)
+    with pytest.raises(ValueError, match="no observable"):
+        SbmlsimPredictor(objective, output_ids=["unknown"])
+    with pytest.raises(ValueError, match="2 experiments"):
+        SbmlsimPredictor(objective, condition_ids=["only one"])
+    with pytest.raises(ValueError, match="sensitivity orders"):
+        predictor(np.array([0.5]), sensi_orders=(2,))
+
+    # the predictor of a new objective of a PEtab problem
+    for name, content in decay_files().items():
+        (tmp_path / name).write_bytes(content)
+    created = SbmlsimObjectiveCreator(
+        v2.Problem.from_yaml(tmp_path / "problem.yaml")
+    ).create_predictor()
+    for got, expected in zip(
+        created(np.array([0.5])).conditions,
+        predictor_all(np.array([0.5])).conditions,
+        strict=True,
+    ):
+        # the default tolerances of sbmlsim-core
+        np.testing.assert_allclose(got.output, expected.output, rtol=1e-6)
+
+    # the prediction written to files
+    predictor(np.array([0.5]), output_file=str(tmp_path / "csv"))
+    assert sorted(path.name for path in (tmp_path / "csv").iterdir()) == [
+        "csv_0.csv",
+        "csv_1.csv",
+    ]
+    predictor(
+        np.array([0.5]),
+        output_file=str(tmp_path / "prediction.h5"),
+        output_format="h5",
+    )
+    assert (tmp_path / "prediction.h5").exists()
+    with pytest.raises(ValueError, match="unknown format"):
+        predictor(
+            np.array([0.5]),
+            output_file=str(tmp_path / "prediction.txt"),
+            output_format="txt",
+        )
+
+
+def test_predictor_of_boehm(boehm):
+    """A predictor of a problem with fixed parameters and no experiments."""
+    from pypesto.predict import SbmlsimPredictor
+
+    problem, x = boehm
+    objective = sbmlsim_objective(problem)
+    predictor = SbmlsimObjectiveCreator(
+        petab.Problem.from_yaml(
+            models.get_problem_yaml_path("Boehm_JProteomeRes2014")
+        )
+    ).create_predictor(objective=objective)
+    assert isinstance(predictor, SbmlsimPredictor)
+    # the free parameters of the problem, as the ones of an AmiciPredictor
+    assert problem.x_fixed_indices
+    assert predictor.x_names == [
+        problem.x_names[i] for i in problem.x_free_indices
+    ]
+    assert predictor.condition_ids == ["condition_0"]
+
+    prediction = predictor(x, sensi_orders=(0, 1), include_llh_weights=True)
+    (condition,) = prediction.conditions
+    assert condition.x_names == predictor.x_names
+    assert condition.output_sensi.shape[1] == x.size
+    assert condition.output_weight == pytest.approx(
+        objective.simulate(problem.get_full_vector(x))["llh"], rel=1e-12
+    )
+    # along the gradient of the objective, the sensitivities are the slope of
+    # the outputs
+    direction = problem.objective(x, sensi_orders=(1,))
+    direction /= np.linalg.norm(direction)
+    eps = 1e-4
+    forward = predictor(x + eps * direction).conditions[0].output
+    backward = predictor(x - eps * direction).conditions[0].output
+    slope = (forward - backward) / (2 * eps)
+    np.testing.assert_allclose(
+        np.einsum("tpo,p->to", condition.output_sensi, direction),
+        slope,
+        rtol=1e-4,
+        atol=1e-6 * np.abs(slope).max(),
+    )
+
+
+def test_ensemble_prediction():
+    """An ensemble predicts with a SbmlsimPredictor."""
+    from pypesto.ensemble import Ensemble
+    from pypesto.predict import SbmlsimPredictor
+
+    predictor = SbmlsimPredictor(decay_objective())
+    ensemble = Ensemble(x_vectors=np.array([[0.4, 0.5, 0.6]]), x_names=["k"])
+    prediction = ensemble.predict(
+        predictor,
+        prediction_id="decay",
+        include_llh_weights=True,
+        progress_bar=False,
+    )
+    assert len(prediction.prediction_results) == 3
+    summary = prediction.compute_summary(weighting=True)
+    mean = summary["mean"].conditions[0].output
+    outputs = np.stack(
+        [
+            result.conditions[0].output
+            for result in prediction.prediction_results
+        ],
+        axis=-1,
+    )
+    weights = np.exp(
+        [
+            result.conditions[0].output_weight
+            for result in prediction.prediction_results
+        ]
+    )
+    np.testing.assert_allclose(
+        mean, np.average(outputs, axis=-1, weights=weights)
+    )
+
+
+def test_objective_arguments():
+    """The arguments of an objective are checked, and default to PEtab."""
+    objective = SbmlsimObjective(decay_files(), "problem.yaml")
+    # the parameters and the scales of the PEtab problem
+    assert objective.x_ids == ["k"]
+    assert objective.x_scales == list(objective.fit_problem.scales)
+    # parameters without scales are on linear scale
+    assert SbmlsimObjective(
+        decay_files(), "problem.yaml", x_ids=["k"]
+    ).x_scales == ["lin"]
+    assert objective.estimated_indices == [0]
+    config = objective.get_config()
+    assert config["jacobian"] == objective.fit_problem.jacobian_of
+    assert config["sbmlsim_core_version"]
+    assert objective.check_sensi_orders((), MODE_RES)
+    assert not objective.check_sensi_orders((2,), MODE_RES)
+    assert objective.check_mode(MODE_RES)
+
+    with pytest.raises(ValueError, match="`jacobian` must be one of"):
+        SbmlsimObjective(decay_files(), "problem.yaml", jacobian="exact")
+    with pytest.raises(ValueError, match="`x_scales` has 2 entries"):
+        SbmlsimObjective(
+            decay_files(), "problem.yaml", x_ids=["k"], x_scales=["lin"] * 2
+        )
+    with pytest.raises(ValueError, match="Unknown parameter scales"):
+        SbmlsimObjective(decay_files(), "problem.yaml", x_scales=["ln"])
+    with pytest.raises(ValueError, match="missing from `x_ids`"):
+        SbmlsimObjective(
+            decay_files(), "problem.yaml", x_ids=["other"], x_scales=["lin"]
+        )
+    with pytest.raises(TypeError, match="Expected a PEtab v1 or v2 problem"):
+        petab_files("problem.yaml")
+
+
+def test_scales_of_the_search_space():
+    """The maps between the scales and their derivatives."""
+    from pypesto.objective.sbmlsim.sbmlsim import (
+        _dscale,
+        _dunscale,
+        _scale,
+        _unscale,
+    )
+
+    p, h = 0.3, 1e-6
+    for scale in ("lin", "log", "log10"):
+        value = _scale(p, scale)
+        assert _unscale(value, scale) == pytest.approx(p, rel=1e-14)
+        assert _dscale(p, scale) == pytest.approx(
+            (_scale(p + h, scale) - _scale(p - h, scale)) / (2 * h), rel=1e-8
+        )
+        assert _dunscale(value, scale) == pytest.approx(
+            (_unscale(value + h, scale) - _unscale(value - h, scale))
+            / (2 * h),
+            rel=1e-8,
+        )
+
+
+def test_failure_of_every_order():
+    """A failed integration is NaN in every derivative and residual."""
+    objective = SbmlsimObjective(
+        blowup_files(), "problem.yaml", x_scales=["lin"]
+    )
+    x = np.array([2.0])
+    _, _, hess = objective(x, sensi_orders=(0, 1, 2))
+    assert np.all(np.isnan(hess))
+    res, sres = objective(x, sensi_orders=(0, 1), mode=MODE_RES)
+    assert np.all(np.isnan(res))
+    assert sres.shape == (objective.fit_problem.n_residuals, 1)
+    assert np.all(np.isnan(sres))
+
+
+def test_importer_of_sbmlsim(boehm):
+    """The importer creates sbmlsim-core objectives, and only them."""
+    petab_problem = petab.Problem.from_yaml(
+        models.get_problem_yaml_path("Boehm_JProteomeRes2014")
+    )
+    importer = pypesto.petab.PetabImporter(
+        petab_problem, simulator_type="sbmlsim"
+    )
+    with pytest.warns(DeprecationWarning, match="has been moved"):
+        objective = importer.create_objective(
+            relative_tolerance=RTOL, absolute_tolerance=ATOL
+        )
+    assert isinstance(objective, SbmlsimObjective)
+    problem, x = boehm
+    assert objective(problem.get_full_vector(x)) == pytest.approx(
+        sbmlsim_objective(problem)(x), rel=1e-12
+    )
+    with (
+        pytest.warns(DeprecationWarning),
+        pytest.raises(TypeError, match="AMICI objective creators only"),
+    ):
+        importer.create_objective(model=object())
+
+    v2_problem = v2.Problem.from_yaml(
+        petabtests.get_case_dir("0001", "sbml", "v2.0.0")
+        / petabtests.problem_yaml_name("0001")
+    )
+    with pytest.raises(ValueError, match="'amici' and 'sbmlsim'"):
+        pypesto.petab.PetabImporter(v2_problem).create_objective_creator(
+            simulator_type="roadrunner"
+        )
+
+
+def test_engine_tasks(boehm):
+    """The engine runs no tasks, the tasks of one process, and refuses others."""
+    problem, x = boehm
+    engine = SbmlsimEngine(n_procs=1)
+    assert engine.execute([]) == []
+
+    objective = sbmlsim_objective(problem)
+
+    class Evaluation(pypesto.engine.Task):
+        """The objective function of a problem at the point of Boehm."""
+
+        def __init__(self, problem):
+            super().__init__()
+            self.problem = problem
+
+        def execute(self):
+            return self.problem.objective(x)
+
+    results = engine.execute([Evaluation(problem)] * 2)
+    assert results == [problem.objective(x)] * 2
+    with pytest.raises(ValueError, match="requires tasks with an"):
+        engine.execute(
+            [
+                Evaluation(
+                    pypesto.Problem(
+                        objective=pypesto.Objective(fun=lambda x: 0.0),
+                        lb=[0.0],
+                        ub=[1.0],
+                    )
+                )
+            ]
+        )
+    del objective
