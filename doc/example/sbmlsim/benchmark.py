@@ -185,7 +185,9 @@ def multistart(
                 objective = simulator_objective(problem)
                 objective.amici_model.set_add_sigma_residuals(True)
         else:
-            optimizer = optimize.SbmlsimOptimizer({"max_iterations": 1000})
+            optimizer = optimize.SbmlsimOptimizer(
+                options={"max_iterations": 1000}
+            )
         start = time.perf_counter()
         try:
             result = optimize.minimize(

@@ -785,7 +785,9 @@ def test_sbmlsim_optimizer(boehm):
     rng = np.random.default_rng(0)
     starts = rng.uniform(problem.lb, problem.ub, size=(4, problem.dim))
     problem.set_x_guesses([problem.get_full_vector(x0) for x0 in starts])
-    optimizer = pypesto.optimize.SbmlsimOptimizer({"max_iterations": 50})
+    optimizer = pypesto.optimize.SbmlsimOptimizer(
+        options={"max_iterations": 50}
+    )
     assert optimizer.is_least_squares()
     assert "max_iterations" in repr(optimizer)
 
@@ -828,6 +830,7 @@ def test_sbmlsim_optimizer(boehm):
     settings = optimizer.settings(objective)
     assert settings["max_iterations"] == 50
     assert settings["cost_tolerance"] == max(RTOL, 1e-8)
+    assert settings["algorithm"] == "trust_region"
     assert not optimizer._runs
 
 
@@ -844,8 +847,14 @@ def test_sbmlsim_optimizer_refusals(boehm, monkeypatch):
     )
     with pytest.raises(ValueError, match="SbmlsimObjective, not a Objective"):
         optimizer.minimize(other, x0=np.array([0.5]), id="0")
+    with pytest.raises(ValueError, match="Unknown method 'bfgs'"):
+        pypesto.optimize.SbmlsimOptimizer("bfgs")
+    with pytest.raises(ValueError, match="method of the optimizer"):
+        pypesto.optimize.SbmlsimOptimizer(
+            options={"algorithm": "trust_region"}
+        )
     with pytest.raises(ValueError, match="unknown field"):
-        pypesto.optimize.SbmlsimOptimizer({"unknown": 1}).minimize(
+        pypesto.optimize.SbmlsimOptimizer(options={"unknown": 1}).minimize(
             problem, x0=x, id="0"
         )
     # a start whose integration fails is a failed start, beside the others
@@ -868,7 +877,7 @@ def test_sbmlsim_optimizer_refusals(boehm, monkeypatch):
     monkeypatch.setattr(
         optimizer,
         "_run",
-        lambda problem, x0: {"error": "the run failed", "x": x0},
+        lambda problem, x0, id: {"error": "the run failed", "x": x0},
     )
     result = optimizer.minimize(
         blowup,
@@ -963,3 +972,73 @@ def test_emcee_evaluates_walkers_together():
     np.testing.assert_allclose(
         traces[0].trace_neglogpost, traces[1].trace_neglogpost, atol=1e-9
     )
+
+
+def test_sbmlsim_optimizer_interface():
+    """The optimizers of sbmlsim-core support the common limits."""
+    for optimizer in (
+        pypesto.optimize.SbmlsimOptimizer(),
+        pypesto.optimize.SbmlsimDifferentialEvolutionOptimizer(),
+    ):
+        assert optimizer.supports_maxiter()
+        assert optimizer.supports_maxtime()
+        assert optimizer.supports_maxeval()
+        optimizer.set_maxiter(7)
+        optimizer.set_maxtime(60)
+        optimizer.set_maxeval(500)
+        assert optimizer.options == {
+            "max_iterations": 7,
+            "max_seconds": 60.0,
+            "max_evaluations": 500,
+        }
+        assert optimizer.get_default_options() == {"max_iterations": 1000}
+    assert pypesto.optimize.SbmlsimOptimizer().check_x0_support(np.ones(1))
+    assert not pypesto.optimize.SbmlsimDifferentialEvolutionOptimizer().check_x0_support(
+        np.ones(1)
+    )
+    assert "levenberg_marquardt" in repr(
+        pypesto.optimize.SbmlsimOptimizer("levenberg_marquardt")
+    )
+
+
+def test_sbmlsim_levenberg_marquardt(boehm):
+    """The Levenberg-Marquardt of sbmlsim-core improves on its start."""
+    problem, x = boehm
+    optimizer = pypesto.optimize.SbmlsimOptimizer(
+        "levenberg_marquardt", options={"max_iterations": 20}
+    )
+    result = optimizer.minimize(problem, x0=x, id="0")
+    assert result.fval <= result.fval0
+    assert result.n_res > 0
+
+
+def test_sbmlsim_differential_evolution(boehm):
+    """Every start of the evolution searches with its own population."""
+    problem, _ = boehm
+    problem = copy.deepcopy(problem)
+    optimizer = pypesto.optimize.SbmlsimDifferentialEvolutionOptimizer(
+        options={"seed": 3, "population": 20, "max_iterations": 5}
+    )
+    assert "population" in repr(optimizer)
+    objective = sbmlsim_objective(problem)
+    first, second = (optimizer.settings(objective, k) for k in (0, 1))
+    evolution = first["algorithm"]["differential_evolution"]
+    assert evolution["population"] == 20 and "population" not in first
+    assert (
+        evolution["seed"]
+        != (second["algorithm"]["differential_evolution"]["seed"])
+    )
+    assert first == optimizer.settings(objective, 0)
+    result = pypesto.optimize.minimize(
+        problem=problem,
+        optimizer=optimizer,
+        n_starts=2,
+        engine=pypesto.engine.SingleCoreEngine(),
+        progress_bar=False,
+    )
+    runs = result.optimize_result.list
+    assert runs[0].fval != runs[1].fval
+    for run in runs:
+        assert np.isfinite(run.fval)
+        assert run.message.startswith("MaxIter") or "polish" in run.message
+        assert run.fval0 is None
