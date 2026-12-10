@@ -9,8 +9,8 @@ them with CVODE in Rust. All simulations of one evaluation run in one batch on
 a thread pool of the engine, with the GIL released.
 """
 
+# the objective is documented in `pypesto.objective`, which exports it
 __all__ = [
-    "SbmlsimObjective",
     "petab_files",
 ]
 
