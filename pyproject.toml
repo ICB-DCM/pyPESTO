@@ -157,8 +157,7 @@ roadrunner = [
 ]
 
 sbmlsim = [
-  # sbmlsim-core provides wheels for Python 3.14 and newer
-  "sbmlsim-core>=0.77.0; python_version >= '3.14'",
+  "sbmlsim-core>=0.78.0",
   "pypesto[petab]",
 ]
 

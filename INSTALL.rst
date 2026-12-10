@@ -77,8 +77,7 @@ Install optional packages and external dependencies
 * PEtab problems can also be simulated with
   `sbmlsim-core <https://github.com/matthiaskoenig/sbmlsim-core>`_,
   which compiles SBML models to native code and simulates them in Rust
-  (see :doc:`example/sbmlsim`). It requires Python 3.14 or newer and is
-  installed via::
+  (see :doc:`example/sbmlsim`). It is installed via::
 
     pip3 install pypesto[sbmlsim]
 
