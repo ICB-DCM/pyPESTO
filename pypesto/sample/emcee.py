@@ -36,7 +36,11 @@ class EmceeSampler(Sampler):
             The number of walkers in the ensemble.
         sampler_args:
             Further keyword arguments that are passed on to
-            ``emcee.EnsembleSampler.__init__``.
+            ``emcee.EnsembleSampler.__init__``. Without ``pool`` and
+            ``vectorize``, the walkers of an objective with a method
+            ``fvals``, which evaluates many points as one batch (e.g.
+            :class:`pypesto.objective.sbmlsim.SbmlsimObjective`), are
+            evaluated together (``vectorize=True``).
         run_args:
             Further keyword arguments that are passed on to
             ``emcee.EnsembleSampler.run_mcmc``.
@@ -160,12 +164,30 @@ class EmceeSampler(Sampler):
             # invert sign
             return -1.0 * objective(x)
 
+        # an objective which evaluates many points as one batch (e.g. the
+        # SbmlsimObjective, in parallel) evaluates the walkers together
+        sampler_args = dict(self.sampler_args)
+        if (
+            callable(getattr(objective, "fvals", None))
+            and "pool" not in sampler_args
+            and "vectorize" not in sampler_args
+        ):
+            sampler_args["vectorize"] = True
+
+            def log_prob(xs):  # noqa: F811
+                """Log-probability densities of walkers, as one batch."""
+                inside = np.all((xs >= lb) & (xs <= ub), axis=1)
+                densities = np.full(len(xs), -np.inf)
+                if inside.any():
+                    densities[inside] = -objective.fvals(xs[inside])
+                return densities
+
         # initialize sampler
         self.sampler = emcee.EnsembleSampler(
             nwalkers=self.nwalkers,
             ndim=ndim,
             log_prob_fn=log_prob,
-            **self.sampler_args,
+            **sampler_args,
         )
 
         # assign startpoints

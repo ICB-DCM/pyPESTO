@@ -9,6 +9,7 @@ from ..problem import Problem
 from ..result import McmcPtResult
 from ..startpoint import PriorStartpoints
 from ..util import tqdm
+from .metropolis import MetropolisSampler
 from .sampler import InternalSampler, Sampler
 
 logger = logging.getLogger(__name__)
@@ -124,18 +125,72 @@ class ParallelTemperingSampler(Sampler):
     def sample(self, n_samples: int, beta: float = 1.0):
         """Sample and swap in between samplers."""
         show_progress = self.options.get("show_progress", None)
+        together = self._evaluates_together()
         # loop over iterations
         for i_sample in tqdm(range(int(n_samples)), enable=show_progress):
             # TODO test
             # sample
-            for sampler, beta in zip(self.samplers, self.betas, strict=True):
-                sampler.sample(n_samples=1, beta=beta)
+            if together:
+                self._step_together()
+            else:
+                for sampler, beta in zip(
+                    self.samplers, self.betas, strict=True
+                ):
+                    sampler.sample(n_samples=1, beta=beta)
 
             # swap samples
             swapped = self.swap_samples()
 
             # adjust temperatures
             self.adjust_betas(i_sample, swapped)
+
+    def _evaluates_together(self) -> bool:
+        """Check whether the proposals of the chains are evaluated together.
+
+        The Metropolis steps of the chains whose posterior is an objective
+        which evaluates many points as one batch (a method ``fvals``, e.g.
+        :class:`pypesto.objective.sbmlsim.SbmlsimObjective`, in parallel)
+        evaluate their proposals together, in one batch per iteration.
+        """
+        return all(
+            isinstance(sampler, MetropolisSampler)
+            and type(sampler)._perform_step is MetropolisSampler._perform_step
+            and callable(getattr(sampler.neglogpost, "fvals", None))
+            for sampler in self.samplers
+        )
+
+    def _step_together(self):
+        """Perform one step of every chain, the proposals as one batch."""
+        proposals = [
+            sampler._propose_parameter(sampler.trace_x[-1])
+            for sampler in self.samplers
+        ]
+        inside = np.array(
+            [
+                sampler._in_bounds(x_new)
+                for sampler, x_new in zip(
+                    self.samplers, proposals, strict=True
+                )
+            ]
+        )
+        lposts = np.full(len(proposals), -np.inf)
+        if inside.any():
+            lposts[inside] = -self.samplers[0].neglogpost.fvals(
+                np.array(proposals)[inside]
+            )
+        for sampler, beta, x_new, lpost_new in zip(
+            self.samplers, self.betas, proposals, lposts, strict=True
+        ):
+            sampler._record(
+                *sampler._accept_step(
+                    x=sampler.trace_x[-1],
+                    lpost=-sampler.trace_neglogpost[-1],
+                    lprior=-sampler.trace_neglogprior[-1],
+                    beta=beta,
+                    x_new=x_new,
+                    lpost_new=lpost_new,
+                )
+            )
 
     def get_samples(self) -> McmcPtResult:
         """Concatenate all chains."""

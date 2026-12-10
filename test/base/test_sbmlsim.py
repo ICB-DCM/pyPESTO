@@ -959,3 +959,82 @@ def test_sbmlsim_optimizer_refusals(boehm):
     )
     assert result.exitflag == -1 and result.message == "the run failed"
     assert not optimizer._runs
+
+
+def test_fvals_of_many_points(boehm):
+    """The function values of many points are the ones of every point."""
+    problem, x = boehm
+    objective = problem.objective
+    rng = np.random.default_rng(1)
+    xs = rng.uniform(problem.lb, problem.ub, size=(5, problem.dim))
+    fvals = objective.fvals(xs)
+    assert fvals.shape == (5,)
+    for x_, fval in zip(xs, fvals, strict=True):
+        assert fval == pytest.approx(objective(x_), rel=1e-12, abs=1e-9)
+    # a failed integration is an infinite function value
+    blowup = SbmlsimObjective(blowup_files(), "problem.yaml", x_scales=["lin"])
+    assert blowup.fvals(np.array([[0.1], [2.0]]))[1] == np.inf
+
+
+def test_samplers_evaluate_proposals_together():
+    """Parallel tempering and emcee evaluate their proposals as one batch."""
+    import pypesto.sample as sample
+
+    pytest.importorskip("emcee")
+
+    def problem():
+        return pypesto.Problem(
+            objective=decay_objective(), lb=[0.01], ub=[10.0]
+        )
+
+    def tempering(together: bool, n_chains: int):
+        np.random.seed(0)
+        sampler = sample.ParallelTemperingSampler(
+            internal_sampler=sample.AdaptiveMetropolisSampler(),
+            n_chains=n_chains,
+            options={"show_progress": False},
+        )
+        sampler.initialize(problem(), np.array([0.5]))
+        assert sampler._evaluates_together()
+        if not together:
+            sampler._evaluates_together = lambda: False
+        sampler.sample(200)
+        return sampler.get_samples()
+
+    # one chain: the same random numbers in the same order as one by one,
+    # the function values of the batch to their rounding
+    alone, together = tempering(False, 1), tempering(True, 1)
+    np.testing.assert_allclose(alone.trace_x, together.trace_x, rtol=1e-10)
+    np.testing.assert_allclose(
+        alone.trace_neglogpost, together.trace_neglogpost, atol=1e-9
+    )
+
+    # several chains: each one evaluated at its own proposals
+    result = tempering(True, 3)
+    assert result.trace_x.shape[0] == 3
+    objective = decay_objective()
+    for chain_x, chain_fval in zip(
+        result.trace_x, result.trace_neglogpost, strict=True
+    ):
+        for x_, fval in zip(chain_x[::10], chain_fval[::10], strict=True):
+            assert fval == pytest.approx(objective(x_), abs=1e-9)
+
+    # emcee: the walkers as one batch, the same chains as one by one
+    traces = []
+    for sampler_args in [{}, {"vectorize": False}]:
+        np.random.seed(0)
+        emcee_sampler = sample.EmceeSampler(
+            nwalkers=4,
+            sampler_args=sampler_args,
+            run_args={"progress": False},
+        )
+        emcee_sampler.initialize(problem(), np.array([0.5]))
+        assert emcee_sampler.sampler.vectorize == (not sampler_args)
+        emcee_sampler.sample(50)
+        traces.append(emcee_sampler.get_samples())
+    np.testing.assert_allclose(
+        traces[0].trace_x, traces[1].trace_x, rtol=1e-10
+    )
+    np.testing.assert_allclose(
+        traces[0].trace_neglogpost, traces[1].trace_neglogpost, atol=1e-9
+    )

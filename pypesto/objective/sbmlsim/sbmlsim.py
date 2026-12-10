@@ -433,6 +433,38 @@ class SbmlsimObjective(ObjectiveBase):
             ret[HESS] = sres.T @ sres
         return ret
 
+    def fvals(self, xs: np.ndarray) -> np.ndarray:
+        """Get the function values at many points, as one batch.
+
+        The simulations of every point run in one call of sbmlsim-core,
+        next to each other on its thread pool, which is how
+        :class:`pypesto.sample.EmceeSampler` evaluates the proposals of its
+        walkers. Unlike calls of the objective, the evaluations are not
+        recorded in its history.
+
+        Parameters
+        ----------
+        xs:
+            The points, ``(n_points, dim)``, as the objective is called
+            with them (the free parameters of the problem it was updated
+            from, the full vectors otherwise).
+
+        Returns
+        -------
+        The function values, ``inf`` where an integration failed.
+        """
+        xs = np.atleast_2d(np.asarray(xs, dtype=float))
+        points = [
+            self.to_search(self.pre_post_processor.preprocess(x=x))[0].tolist()
+            for x in xs
+        ]
+        out = self.fit_problem.evaluate_many(points)
+        residuals = out["residuals"]
+        fvals = 0.5 * np.einsum("ij,ij->i", residuals, residuals)
+        fvals -= self.cost_offset
+        fvals[out["failed"]] = np.inf
+        return fvals
+
     def _failure(
         self, dim: int, sensi_orders: tuple[int, ...], mode: ModeType
     ) -> dict:
