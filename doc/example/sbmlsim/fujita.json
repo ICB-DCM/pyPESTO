@@ -1,0 +1,47 @@
+{
+  "problem": "problem.yaml",
+  "machine": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
+    "cpus": 20,
+    "python": "3.14.10"
+  },
+  "versions": {
+    "pypesto": "0.8.0",
+    "amici": "1.2.0",
+    "roadrunner": "2.12.0",
+    "sbmlsim_core": "0.76.0+a2fb5869"
+  },
+  "tolerances": {
+    "relative": 1e-08,
+    "absolute": 1e-12
+  },
+  "evaluations": [
+    {
+      "simulator": "amici",
+      "threads": 1,
+      "fval": -53.083792070506775,
+      "fun_ms": 9.016064699972048,
+      "fun_grad_ms": 204.57499254844151
+    },
+    {
+      "simulator": "roadrunner",
+      "threads": 1,
+      "error": "ValueError: Timepoint-specific parameter overrides currently unsupported."
+    },
+    {
+      "simulator": "sbmlsim",
+      "threads": 1,
+      "fval": -53.083790116282216,
+      "fun_ms": 1.9095469993771985,
+      "fun_grad_ms": 27.47643019829411
+    },
+    {
+      "simulator": "sbmlsim",
+      "threads": 20,
+      "fval": -53.083790116282216,
+      "fun_ms": 0.8597786509199068,
+      "fun_grad_ms": 10.805333248572424
+    }
+  ],
+  "multistart": []
+}

@@ -9,7 +9,7 @@
     "pypesto": "0.8.0",
     "amici": "1.2.0",
     "roadrunner": "2.12.0",
-    "sbmlsim_core": "0.76.0+8ea12be9"
+    "sbmlsim_core": "0.76.0+a2fb5869"
   },
   "tolerances": {
     "relative": 1e-08,
@@ -20,8 +20,8 @@
       "simulator": "amici",
       "threads": 1,
       "fval": -419.1294800550637,
-      "fun_ms": 40.19310410367325,
-      "fun_grad_ms": 1621.3452385971323
+      "fun_ms": 60.084144049324095,
+      "fun_grad_ms": 1835.3817683499074
     },
     {
       "simulator": "roadrunner",
@@ -32,15 +32,15 @@
       "simulator": "sbmlsim",
       "threads": 1,
       "fval": -419.1294804257668,
-      "fun_ms": 13.3330486016348,
-      "fun_grad_ms": 1261.4544784999453
+      "fun_ms": 16.291284799808636,
+      "fun_grad_ms": 451.77240555058233
     },
     {
       "simulator": "sbmlsim",
       "threads": 20,
       "fval": -419.1294804257668,
-      "fun_ms": 2.272724499925971,
-      "fun_grad_ms": 248.23446749942377
+      "fun_ms": 4.0103292994899675,
+      "fun_grad_ms": 77.92163359990809
     }
   ],
   "multistart": []
