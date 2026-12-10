@@ -17,7 +17,7 @@ from pypesto.C import MODE_RES
 from pypesto.objective.sbmlsim import SbmlsimObjective, petab_files
 from pypesto.petab.objective_creator import SbmlsimObjectiveCreator
 
-pytest.importorskip("sbmlsim_core")
+sbmlsim_core = pytest.importorskip("sbmlsim_core")
 petabtests = pytest.importorskip("petabtests")
 
 logger = logging.getLogger(__name__)
@@ -853,10 +853,19 @@ def test_sbmlsim_optimizer_refusals(boehm, monkeypatch):
         pypesto.optimize.SbmlsimOptimizer(
             options={"algorithm": "trust_region"}
         )
-    with pytest.raises(ValueError, match="unknown field"):
-        pypesto.optimize.SbmlsimOptimizer(options={"unknown": 1}).minimize(
-            problem, x0=x, id="0"
+    with pytest.raises(ValueError, match="not read the options .'unknown'."):
+        pypesto.optimize.SbmlsimOptimizer(options={"unknown": 1})
+    with pytest.raises(ValueError, match="not read the options .'loss'."):
+        pypesto.optimize.SbmlsimOptimizer(
+            "levenberg_marquardt", options={"loss": "soft_l1"}
         )
+    with pytest.raises(ValueError, match="no limit of the evaluations"):
+        pypesto.optimize.SbmlsimOptimizer("levenberg_marquardt").set_maxeval(9)
+    # an option out of its range is refused by sbmlsim-core
+    with pytest.raises(RuntimeError, match="population 2 of the cma_es"):
+        pypesto.optimize.SbmlsimOptimizer(
+            "cma_es", options={"population": 2}
+        ).minimize(problem, x0=x, id="0")
     # a start whose integration fails is a failed start, beside the others
     objective = SbmlsimObjective(
         blowup_files(), "problem.yaml", x_scales=["lin"]
@@ -1042,3 +1051,63 @@ def test_sbmlsim_differential_evolution(boehm):
         assert np.isfinite(run.fval)
         assert run.message.startswith("MaxIter") or "polish" in run.message
         assert run.fval0 is None
+
+
+def test_sbmlsim_optimizer_settings(boehm):
+    """The settings of a method are the ones it reads, its options a block."""
+    problem, _ = boehm
+    objective = sbmlsim_objective(problem)
+    tolerance = max(RTOL, 1e-8)
+    lbfgsb = pypesto.optimize.SbmlsimOptimizer(
+        "lbfgsb", options={"memory": 20, "max_evaluations": 300}
+    )
+    assert not lbfgsb.is_least_squares()
+    assert lbfgsb.settings(objective) == {
+        "max_iterations": 1000,
+        "max_evaluations": 300,
+        "gradient_tolerance": tolerance,
+        "cost_tolerance": tolerance,
+        "algorithm": {"lbfgsb": {"memory": 20}},
+    }
+    # a method without options is its name, without tolerances it reads none
+    assert pypesto.optimize.SbmlsimOptimizer("bobyqa").settings(objective) == {
+        "max_iterations": 1000,
+        "algorithm": "bobyqa",
+    }
+    # a seeded method draws from another seed per start
+    cma_es = pypesto.optimize.SbmlsimOptimizer("cma_es", options={"seed": 5})
+    first, second = (
+        cma_es.settings(objective, k)["algorithm"]["cma_es"]["seed"]
+        for k in (0, 1)
+    )
+    assert first != second
+    assert (
+        first == cma_es.settings(objective, 0)["algorithm"]["cma_es"]["seed"]
+    )
+    for method, entry in sbmlsim_core.FIT_METHODS.items():
+        optimizer = pypesto.optimize.SbmlsimOptimizer(method)
+        assert optimizer.check_x0_support() == entry["uses_start"]
+        assert optimizer.is_least_squares() == (
+            entry["kind"] == "least_squares"
+        )
+
+
+@pytest.mark.parametrize("method", sorted(sbmlsim_core.FIT_METHODS))
+def test_sbmlsim_optimizer_methods(boehm, method):
+    """Every method of sbmlsim-core runs a start of a pyPESTO problem."""
+    problem, x = boehm
+    options = {"max_iterations": 3}
+    if method == "differential_evolution":
+        options["polish"] = False
+    optimizer = pypesto.optimize.SbmlsimOptimizer(method, options=options)
+    result = optimizer.minimize(problem, x0=x, id="0")
+    assert np.isfinite(result.fval), result.message
+    assert result.message in pypesto.optimize.sbmlsim.EXITFLAGS
+    assert result.n_res > 0
+    assert (result.n_sres > 0) == (
+        sbmlsim_core.FIT_METHODS[method]["kind"]
+        in ("least_squares", "gradient")
+    )
+    if optimizer.fit_method["kind"] in ("least_squares", "gradient"):
+        # BOBYQA moves a start next to a bound, as Powell's does
+        assert result.fval <= result.fval0 + 1e-9

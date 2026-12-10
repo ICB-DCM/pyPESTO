@@ -15,17 +15,31 @@ from .options import OptimizeOptions
 if TYPE_CHECKING:
     from ..objective.sbmlsim import SbmlsimObjective
 
-#: The statuses of the optimizer of sbmlsim-core by the exit flag of
-#: :func:`scipy.optimize.least_squares` they are: converged (``> 0``) at the
-#: gradient, the cost, the step, or the cost and the step.
+#: The statuses of the optimizers of sbmlsim-core by the exit flag they
+#: are: the convergence of the least squares optimizers as the exit flags of
+#: :func:`scipy.optimize.least_squares` (at the gradient, the cost, the step,
+#: or the cost and the step), the convergence of the others ``1``, and a run
+#: which reached a limit ``0``. Any other status, a failure of the
+#: optimizer, is ``-1``.
 EXITFLAGS = {
     "SolverConverged": 1,
     "RelativeCostTolerance": 2,
     "RelativeParamTolerance": 3,
     "RelativeCostAndParamTolerance": 4,
     "PopulationConverged": 1,
+    "GradientTolerance": 1,
+    "RelativeGradientTolerance": 1,
+    "ProjectedGradientTolerance": 1,
+    "ParamTolerance": 3,
+    "CostTolerance": 2,
+    "SimplexTolerance": 1,
+    "CmaEsTolerance": 1,
+    "RhoTolerance": 1,
+    "MeshTolerance": 1,
     "MaxIter": 0,
     "MaxEvaluations": 0,
+    "MaxCostEvals": 0,
+    "MaxGradientEvals": 0,
     "MaxTime": 0,
     "UserRequested": 0,
 }
@@ -34,29 +48,93 @@ EXITFLAGS = {
 #: ``gtol`` of :func:`scipy.optimize.least_squares`.
 TOLERANCE_FLOOR = 1e-8
 
+#: The documentation of the optimizers of sbmlsim-core and their settings.
+DOCUMENTATION = (
+    "https://matthiaskoenig.github.io/sbmlsim-core/fitting/#the-optimizer"
+)
+
+
+def fit_methods() -> dict[str, dict[str, Any]]:
+    """Get the optimizers of sbmlsim-core, ``sbmlsim_core.FIT_METHODS``.
+
+    By name, the ``kind`` of an optimizer (``'least_squares'``,
+    ``'gradient'``, ``'derivative_free'`` or ``'global'``), the ``settings``
+    it reads, its own ``options``, whether it ``uses_start`` and whether it
+    needs ``finite_bounds``.
+    """
+    try:
+        import sbmlsim_core
+    except ImportError as error:
+        raise ImportError(
+            "The SbmlsimOptimizer requires sbmlsim-core: "
+            "`pip install pypesto[sbmlsim]`."
+        ) from error
+    return sbmlsim_core.FIT_METHODS
+
 
 class SbmlsimOptimizer(Optimizer):
-    """The least squares optimizers of sbmlsim-core.
+    """The optimizers of sbmlsim-core.
 
-    The local least squares optimizers of sbmlsim-core in Rust, for a
-    problem whose objective is a
-    :class:`pypesto.objective.sbmlsim.SbmlsimObjective`: the residuals,
+    The optimizers of sbmlsim-core in Rust, for a problem whose objective is
+    a :class:`pypesto.objective.sbmlsim.SbmlsimObjective`: the residuals,
     their Jacobian and the steps of the optimizer all run in sbmlsim-core,
     without Python and the GIL in between. The methods are
 
-    * ``'trust_region'`` (default): the trust region reflective of
-      :func:`scipy.optimize.least_squares` (``method='trf'``, its subproblem
-      solved exactly),
-    * ``'levenberg_marquardt'``: the Levenberg-Marquardt for a box of the
-      crate `basin <https://crates.io/crates/basin>`_, which reads
-      ``max_iterations``, ``max_seconds`` and the tolerances of the options
-      only.
+    * least squares, which take the residuals and their Jacobian:
 
-    :class:`SbmlsimDifferentialEvolutionOptimizer` is the global optimizer
-    of sbmlsim-core. See `the optimizer
+      * ``'trust_region'`` (default): the trust region reflective of
+        :func:`scipy.optimize.least_squares` (``method='trf'``, its
+        subproblem solved exactly), the only one which reads ``loss``,
+        ``f_scale``, ``x_scale`` and ``diff_step``,
+      * ``'levenberg_marquardt'``: the Levenberg-Marquardt for a box of the
+        crate `basin <https://crates.io/crates/basin>`_ (options ``tau``,
+        ``rstep``, ``theta``),
+
+    * gradient based, on the gradient ``J^T r`` of the cost of the
+      residuals:
+
+      * ``'lbfgsb'``: L-BFGS-B (``memory``),
+      * ``'tnc'``: the truncated Newton method (``memory``,
+        ``max_cg_iterations``, ``cg_tolerance``, ``difference_step``),
+      * ``'slsqp'``: sequential least squares programming (``accuracy``,
+        ``max_subproblem_iterations``),
+
+    * derivative free:
+
+      * ``'bobyqa'``: BOBYQA (``initial_radius``, ``final_radius``,
+        ``interpolation_points``),
+      * ``'cobyla'``: COBYLA (``initial_radius``, ``final_radius``),
+      * ``'nelder_mead'``: the bounded Nelder-Mead (``adaptive``,
+        ``simplex_size_tolerance``, ``simplex_cost_tolerance``),
+      * ``'mads'``: the mesh adaptive direct search (``initial_poll_size``,
+        ``minimum_poll_size``),
+
+    * global, whose population is evaluated in one batch of simulations:
+
+      * ``'differential_evolution'``: the differential evolution of
+        :func:`scipy.optimize.differential_evolution`, polished with the
+        trust region (``seed``, ``population``, ``f``, ``dither``, ``cr``,
+        ``tol``, ``atol``, ``polish``),
+      * ``'cma_es'``: CMA-ES for a box from the start point (``seed``,
+        ``sigma``, ``population``, ``distribution_tolerance``),
+      * ``'particle_swarm'``: a particle swarm in the bounds (``seed``,
+        ``swarm_size``, ``inertia``, ``cognitive``, ``social``),
+      * ``'direct'``: DIRECT, a deterministic search of the bounds
+        (``epsilon``, ``radius_tolerance``, ``volume_tolerance``),
+      * ``'gbnm'``: the globalized bounded Nelder-Mead (``seed``,
+        ``restart_candidates``, ``initial_simplex_fraction``).
+
+    The optimizers besides the least squares ones are the ones of basin.
+    See `the optimizer
     <https://matthiaskoenig.github.io/sbmlsim-core/fitting/#the-optimizer>`_
-    in the documentation of sbmlsim-core for the methods and all their
-    settings.
+    in the documentation of sbmlsim-core for what every method does, which
+    settings it reads and the defaults of its options;
+    ``sbmlsim_core.FIT_METHODS`` lists them. ``differential_evolution``,
+    ``particle_swarm``, ``direct`` and ``gbnm`` search the box of the bounds
+    and need finite bounds; ``differential_evolution``, ``particle_swarm``
+    and ``direct`` do not use the start point. A seeded method draws from a
+    seed derived from ``seed`` and the index of the start, so every start of
+    a multi-start optimization searches with other draws.
 
     Each start runs in one call of sbmlsim-core, on the threads of the
     objective, which run the simulations of an evaluation in parallel. The
@@ -78,29 +156,31 @@ class SbmlsimOptimizer(Optimizer):
     Parameters
     ----------
     method:
-        The optimizer, ``'trust_region'`` or ``'levenberg_marquardt'``.
+        The optimizer, one of ``sbmlsim_core.FIT_METHODS``.
     options:
-        The settings of the optimizer of sbmlsim-core, the ``optimizer`` of
-        a request of its contract ``fit/1`` without its ``algorithm``:
+        The settings of the method, the settings of the ``optimizer`` of a
+        request of the contract ``fit/1`` of sbmlsim-core and the options of
+        the method in one dictionary. The settings every method reads:
 
-        * ``max_iterations``: the iterations (default 1000),
+        * ``max_iterations``: the iterations or generations (default 1000),
         * ``max_seconds``: a budget of the run, which ends at the best point
           it reached,
+
+        and the ones some read:
+
+        * ``max_evaluations``: the evaluations of the cost (scipy's
+          ``max_nfev`` of the trust region, 100 per parameter by default),
         * ``gradient_tolerance``, ``step_tolerance``, ``cost_tolerance``:
           scipy's ``gtol``, ``xtol`` and ``ftol``,
-        * ``max_evaluations``: scipy's ``max_nfev`` (100 per parameter by
-          default),
         * ``loss`` and ``f_scale``: the robust loss of the trust region,
         * ``x_scale``: the scale of the parameters, a number, one per
           parameter, or ``'jac'``,
         * ``diff_step``: the relative step of a difference quotient.
 
-        A tolerance which is not given is the relative tolerance of the
-        integrator of the objective, at least ``1e-8``.
+        A tolerance the method reads which is not given is the relative
+        tolerance of the integrator of the objective, at least ``1e-8``. A
+        setting or an option the method does not read is refused.
     """
-
-    #: The methods of the optimizer, algorithms of sbmlsim-core.
-    METHODS = ("trust_region", "levenberg_marquardt")
 
     def __init__(
         self,
@@ -108,18 +188,31 @@ class SbmlsimOptimizer(Optimizer):
         options: dict[str, Any] | None = None,
     ):
         super().__init__()
-        if method not in self.METHODS:
+        methods = fit_methods()
+        if method not in methods:
             raise ValueError(
-                f"Unknown method {method!r} of the "
-                f"{type(self).__name__}, expected one of {self.METHODS}."
+                f"Unknown method {method!r} of the {type(self).__name__}, "
+                f"expected one of {sorted(methods)}; see {DOCUMENTATION}."
             )
-        if "algorithm" in (options or {}):
+        options = dict(options or {})
+        if "algorithm" in options:
             raise ValueError(
                 "The algorithm of sbmlsim-core is the method of the "
                 "optimizer, not one of its options."
             )
         self.method = method
-        self.options = dict(options or {})
+        #: What sbmlsim-core says of the method, its entry of
+        #: ``sbmlsim_core.FIT_METHODS``.
+        self.fit_method = methods[method]
+        known = (*self.fit_method["settings"], *self.fit_method["options"])
+        unknown = sorted(set(options) - set(known))
+        if unknown:
+            raise ValueError(
+                f"The method {method!r} of the {type(self).__name__} does "
+                f"not read the options {unknown}; it reads {list(known)}. "
+                f"See {DOCUMENTATION}."
+            )
+        self.options = options
         #: The runs of sbmlsim-core of the starts being minimized, by id.
         self._runs: dict[str, dict[str, Any]] = {}
 
@@ -131,7 +224,11 @@ class SbmlsimOptimizer(Optimizer):
 
     def is_least_squares(self) -> bool:
         """Check whether optimizer is a least squares optimizer."""
-        return True
+        return self.fit_method["kind"] == "least_squares"
+
+    def check_x0_support(self, x_guesses: np.ndarray = None) -> bool:
+        """Check whether optimizer supports/needs x0."""
+        return self.fit_method["uses_start"]
 
     def get_default_options(self) -> dict[str, Any]:
         """Get the default options, which do not depend on the objective."""
@@ -139,7 +236,7 @@ class SbmlsimOptimizer(Optimizer):
 
     def supports_maxtime(self) -> bool:
         """Check whether optimizer supports time limits."""
-        return True
+        return "max_seconds" in self.fit_method["settings"]
 
     def set_maxtime(self, seconds: float) -> None:
         """Set the maximum wall time of a start in seconds."""
@@ -147,7 +244,7 @@ class SbmlsimOptimizer(Optimizer):
 
     def supports_maxiter(self) -> bool:
         """Check whether optimizer supports iteration limits."""
-        return True
+        return "max_iterations" in self.fit_method["settings"]
 
     def set_maxiter(self, iterations: int) -> None:
         """Set the maximum number of iterations of a start."""
@@ -155,10 +252,14 @@ class SbmlsimOptimizer(Optimizer):
 
     def supports_maxeval(self) -> bool:
         """Check whether optimizer supports evaluation limits."""
-        return True
+        return "max_evaluations" in self.fit_method["settings"]
 
     def set_maxeval(self, evaluations: int) -> None:
         """Set the maximum number of evaluations of the residuals."""
+        if not self.supports_maxeval():
+            raise ValueError(
+                f"The method {self.method!r} has no limit of the evaluations."
+            )
         self.options["max_evaluations"] = int(evaluations)
 
     def settings(
@@ -171,17 +272,33 @@ class SbmlsimOptimizer(Optimizer):
         objective:
             The objective of the problem.
         start:
-            The index of the start in a multi-start optimization.
+            The index of the start in a multi-start optimization, which the
+            seed of a seeded method is derived from.
         """
+        reads = self.fit_method["settings"]
         tolerance = max(objective.relative_tolerance or 0.0, TOLERANCE_FLOOR)
-        settings = {
-            **self.get_default_options(),
-            "gradient_tolerance": tolerance,
-            "step_tolerance": tolerance,
-            "cost_tolerance": tolerance,
+        settings = {**self.get_default_options()}
+        settings.update(
+            {
+                field: tolerance
+                for field in reads
+                if field.endswith("_tolerance")
+            }
+        )
+        settings.update(
+            {key: value for key, value in self.options.items() if key in reads}
+        )
+        options = {
+            key: value
+            for key, value in self.options.items()
+            if key in self.fit_method["options"]
         }
-        settings.update(self.options)
-        settings["algorithm"] = self.method
+        if "seed" in self.fit_method["options"]:
+            seed = np.random.SeedSequence([options.get("seed", 0), start])
+            options["seed"] = int(seed.generate_state(1, np.uint64)[0])
+        settings["algorithm"] = (
+            {self.method: options} if options else self.method
+        )
         return settings
 
     def _run(
@@ -280,20 +397,17 @@ class SbmlsimOptimizer(Optimizer):
 class SbmlsimDifferentialEvolutionOptimizer(SbmlsimOptimizer):
     """The differential evolution of sbmlsim-core.
 
-    The differential evolution of
+    :class:`SbmlsimOptimizer` with the method ``'differential_evolution'``:
+    the differential evolution of
     :func:`scipy.optimize.differential_evolution` (``best1bin``,
     ``updating='deferred'``) in Rust, a global search which needs no
     derivatives: every generation of its population is one batch of
     simulations of sbmlsim-core, in parallel on the threads of the
-    objective. The best member is polished with the trust region of
-    :class:`SbmlsimOptimizer` by default. The population is drawn in the
-    bounds of the problem, so the start points are not used; the start
-    ``k`` of a multi-start optimization draws from a seed derived from
-    ``seed`` and ``k``, so every start searches with another population.
-
-    See `the optimizer
-    <https://matthiaskoenig.github.io/sbmlsim-core/fitting/#the-optimizer>`_
-    in the documentation of sbmlsim-core for all settings.
+    objective. The best member is polished with the trust region by default.
+    The population is drawn in the bounds of the problem, so the start
+    points are not used; the start ``k`` of a multi-start optimization draws
+    from a seed derived from ``seed`` and ``k``, so every start searches
+    with another population.
 
     Parameters
     ----------
@@ -311,59 +425,19 @@ class SbmlsimDifferentialEvolutionOptimizer(SbmlsimOptimizer):
         * ``polish``: polish the best member with the trust region
           (default true),
 
-        and the settings of :class:`SbmlsimOptimizer`, of which
-        ``max_iterations`` limits the generations (default 1000) and the
-        others the polish.
+        and the settings of :class:`SbmlsimOptimizer` but ``loss``, of
+        which ``max_iterations`` limits the generations (default 1000) and
+        the others the polish.
     """
 
-    #: The settings of the evolution itself, the others are the ones of the
-    #: optimizer of sbmlsim-core.
-    EVOLUTION = (
-        "seed",
-        "population",
-        "f",
-        "dither",
-        "cr",
-        "tol",
-        "atol",
-        "polish",
-    )
-
     def __init__(self, options: dict[str, Any] | None = None):
-        super().__init__(options=options)
-        self.method = "differential_evolution"
+        super().__init__("differential_evolution", options)
 
     def __repr__(self) -> str:
         rep = f"<{self.__class__.__name__}"
         if self.options:
             rep += f" options={self.options}"
         return rep + ">"
-
-    def check_x0_support(self, x_guesses: np.ndarray = None) -> bool:
-        """Check whether optimizer supports/needs x0."""
-        return False
-
-    def settings(
-        self, objective: SbmlsimObjective, start: int = 0
-    ) -> dict[str, Any]:
-        """Get the settings of the optimizer of sbmlsim-core for an objective.
-
-        Parameters
-        ----------
-        objective:
-            The objective of the problem.
-        start:
-            The index of the start, which the seed of the evolution of this
-            start is derived from.
-        """
-        settings = super().settings(objective, start)
-        evolution = {
-            key: settings.pop(key) for key in self.EVOLUTION if key in settings
-        }
-        seed = np.random.SeedSequence([evolution.get("seed", 0), start])
-        evolution["seed"] = int(seed.generate_state(1, np.uint64)[0])
-        settings["algorithm"] = {"differential_evolution": evolution}
-        return settings
 
 
 def sbmlsim_objective(problem: Problem) -> SbmlsimObjective:
