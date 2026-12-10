@@ -906,7 +906,7 @@ def test_sbmlsim_optimizer(boehm):
         )
         assert a.message in pypesto.optimize.sbmlsim.EXITFLAGS
         assert a.exitflag == pypesto.optimize.sbmlsim.EXITFLAGS[a.message]
-        assert a.n_res == a.n_fval > 0 and a.n_sres == a.n_grad > 0
+        assert a.n_res > 0 and a.n_sres > 0 and a.n_fval == a.n_grad == 1
         assert a.time > 0 and a.grad.size == problem.dim_full
     # the settings of the optimizer of sbmlsim-core
     settings = optimizer.settings(objective)

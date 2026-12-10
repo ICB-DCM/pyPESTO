@@ -170,12 +170,13 @@ class SbmlsimOptimizer(Optimizer):
             del self._runs[id]
         if "error" in run:
             return result
-        # the work of the optimizer in sbmlsim-core, not the evaluation of
-        # the optimum which the history recorded
+        # the evaluations of the residuals and their Jacobian by the
+        # optimizer in sbmlsim-core; the function value and the gradient at
+        # the optimum are the ones the history recorded
         offset = sbmlsim_objective(problem).cost_offset
         result.fval0 = run["start_cost"] - offset
-        result.n_fval = result.n_res = run["evaluations"]
-        result.n_grad = result.n_sres = run["jacobians"]
+        result.n_res = run["evaluations"]
+        result.n_sres = run["jacobians"]
         result.time += run["seconds"]
         return result
 
