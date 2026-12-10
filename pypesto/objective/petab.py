@@ -56,7 +56,10 @@ class PetabSimulatorObjective(ObjectiveBase):
         x_dict = OrderedDict(zip(self._x_names, x, strict=True))
         x_unscaled = self.petab_problem.unscale_parameters(x_dict)
         par_df = self.petab_problem.parameter_df
-        par_df["nominalValue"] = par_df.index.map(x_unscaled)
+        # only overwrite the given parameters, keep nominal values of the rest
+        par_df.loc[list(x_unscaled), "nominalValue"] = list(
+            x_unscaled.values()
+        )
         self.simulator.set_parameters(x_unscaled)
 
     def call_unprocessed(
