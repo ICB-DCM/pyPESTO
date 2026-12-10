@@ -48,6 +48,15 @@ class SbmlsimEngine(Engine):
     Each process compiles the problem once per task, which sbmlsim-core
     loads from its disk cache in milliseconds.
 
+    The starts of a multi-start optimization with the
+    :class:`pypesto.optimize.SbmlsimOptimizer` need no processes: their
+    optimizer runs in Rust, so the engine runs all of them in one call of
+    sbmlsim-core, next to each other on one thread pool of ``threads``
+    threads (all CPUs by default), which the starts share with the
+    simulations of their evaluations. A start whose evaluation runs fewer
+    simulations than there are threads leaves the others to the starts
+    beside it.
+
     Parameters
     ----------
     n_procs:
@@ -89,6 +98,8 @@ class SbmlsimEngine(Engine):
         """
         if not tasks:
             return []
+        if _rust_starts(tasks):
+            return self._execute_starts(tasks, progress_bar)
         objectives = _sbmlsim_objectives(tasks[0])
         if not objectives:
             raise ValueError(
@@ -118,6 +129,51 @@ class SbmlsimEngine(Engine):
         engine = MultiProcessEngine(n_procs=n_procs, method=self.method)
         return engine.execute(copied_tasks, progress_bar=progress_bar)
 
+    def _execute_starts(
+        self, tasks: list[Task], progress_bar: bool | None
+    ) -> list[Any]:
+        """Run the starts of the SbmlsimOptimizer in one call of sbmlsim-core.
+
+        Parameters
+        ----------
+        tasks:
+            The optimizer tasks, of one optimizer and one problem.
+        progress_bar:
+            Whether to display a progress bar of the results.
+
+        Returns
+        -------
+        The optimizer results in the order of the tasks.
+        """
+        from ..optimize.sbmlsim import sbmlsim_objective
+
+        optimizer = tasks[0].optimizer
+        problem = tasks[0].problem
+        objective = sbmlsim_objective(problem)
+        threads = self.threads or os.cpu_count() or 1
+        fit_problem = objective.fit_problem
+        if fit_problem.threads != threads:
+            # a pool of all threads, which the starts share
+            fit_problem = objective.sbmlsim_problem.fit_problem(
+                threads=threads, jacobian=fit_problem.jacobian_of
+            )
+        logger.debug(
+            f"Running {len(tasks)} starts in sbmlsim-core on {threads} "
+            "threads."
+        )
+        runs = optimizer.run(
+            problem, [task.x0 for task in tasks], fit_problem=fit_problem
+        )
+        for task, run in zip(tasks, runs, strict=True):
+            optimizer._runs[task.id] = run
+        try:
+            return [
+                task.execute()
+                for task in tqdm(tasks, total=len(tasks), enable=progress_bar)
+            ]
+        finally:
+            optimizer._runs.clear()
+
     def split(
         self, objective: SbmlsimObjective, n_tasks: int
     ) -> tuple[int, int]:
@@ -140,6 +196,21 @@ class SbmlsimEngine(Engine):
             1, min(n_cpus // n_procs, objective.simulations_per_gradient)
         )
         return n_procs, threads
+
+
+def _rust_starts(tasks: list[Task]) -> bool:
+    """Check whether tasks are starts of one SbmlsimOptimizer and problem."""
+    from ..optimize.sbmlsim import SbmlsimOptimizer
+    from ..optimize.task import OptimizerTask
+
+    first = tasks[0]
+    return all(
+        isinstance(task, OptimizerTask)
+        and isinstance(task.optimizer, SbmlsimOptimizer)
+        and task.optimizer is first.optimizer
+        and task.problem is first.problem
+        for task in tasks
+    )
 
 
 def _sbmlsim_objectives(task: Task) -> list[SbmlsimObjective]:

@@ -26,9 +26,11 @@ from ..util import get_condition_label
 if TYPE_CHECKING:
     from ..objective.sbmlsim import SbmlsimObjective
 
-#: The relative step of the central differences of the output sensitivities,
-#: on the scale of the parameter vector: the truncation error is of the order
-#: of its square, and the integration error of the tolerances divided by it.
+#: The relative step of the central differences of the output sensitivities
+#: of a problem whose experiments carry no forward sensitivities (algebraic
+#: rules, delays), on the scale of the parameter vector: the truncation error
+#: is of the order of its square, and the integration error of the tolerances
+#: divided by it.
 SENSITIVITY_STEP = 1e-3
 
 
@@ -48,11 +50,14 @@ class SbmlsimPredictor:
 
     The parameter vectors of the predictor are the ones of its objective:
     the free parameters of a :class:`pypesto.Problem` the objective belongs
-    to, its ``x_names``. The output sensitivities are central differences of
+    to, its ``x_names``. The output sensitivities are the forward
+    sensitivities of the simulations, one evaluation of the problem whatever
+    the number of parameters and exact to the tolerances of the integrator,
+    with respect to the parameters on their scales; for a problem whose
+    experiments carry none (algebraic rules, delays), central differences of
     the simulations, one pair of evaluations per parameter which the PEtab
-    problem estimates, with respect to the parameters on their scales. The
-    ones of a parameter which the PEtab problem does not estimate are 0, as
-    in the gradient of the objective.
+    problem estimates. The ones of a parameter which the PEtab problem does
+    not estimate are 0, as in the gradient of the objective.
     """
 
     def __init__(
@@ -200,14 +205,18 @@ class SbmlsimPredictor:
         # the parameter vector of the objective, the fixed parameters of a
         # problem included
         x_full = self.objective.pre_post_processor.preprocess(x)
-        evaluation = self.objective.simulate(x_full)
-        simulated = evaluation["simulated"]
         sensitivities = None
         if 1 in sensi_orders:
+            evaluation, derivatives = self._sensitivities(x_full)
             columns = [
                 self.objective.x_ids.index(name) for name in self.x_names
             ]
-            sensitivities = self._sensitivities(x_full)[:, columns]
+            sensitivities = derivatives[:, columns]
+        else:
+            evaluation = self.objective.simulate(
+                x_full, simulation_table=False
+            )
+        simulated = evaluation["simulated"]
 
         conditions = []
         for i_cond, timepoints in enumerate(self._timepoints):
@@ -265,15 +274,31 @@ class SbmlsimPredictor:
         out[cells] = values
         return out
 
-    def _sensitivities(self, x: np.ndarray) -> np.ndarray:
-        """Get the derivatives of every simulated measurement.
+    def _sensitivities(self, x: np.ndarray) -> tuple[dict, np.ndarray]:
+        """Get the evaluation and the derivatives of the simulated measurements.
 
         Returns
         -------
-        The central differences of the simulated measurements with respect
-        to every entry of ``x``, ``(n_measurements, x.size)``, 0 for the
-        entries which the PEtab problem does not estimate.
+        The evaluation at ``x``, and the derivatives of the simulated
+        measurements with respect to every entry of ``x``,
+        ``(n_measurements, x.size)``, 0 for the entries which the PEtab
+        problem does not estimate: the forward sensitivities, or the central
+        differences where the experiments carry none.
         """
+        evaluation = self.objective.simulate(
+            x, sensitivities=True, simulation_table=False
+        )
+        if not evaluation["failures"]:
+            return evaluation, evaluation["simulated_sensitivities"]
+        plain = self.objective.simulate(x, simulation_table=False)
+        if plain["failures"]:
+            # the simulations fail at x: the outputs and their derivatives
+            # are nan
+            return plain, evaluation["simulated_sensitivities"]
+        return plain, self._differences(x)
+
+    def _differences(self, x: np.ndarray) -> np.ndarray:
+        """Get the central differences of the simulated measurements."""
         n_measurements = self.objective.sbmlsim_problem.n_measurements
         out = np.zeros((n_measurements, x.size))
         for i in self.objective.estimated_indices:
@@ -282,7 +307,11 @@ class SbmlsimPredictor:
             forward[i] += step
             backward[i] -= step
             out[:, i] = (
-                self.objective.simulate(forward)["simulated"]
-                - self.objective.simulate(backward)["simulated"]
+                self.objective.simulate(forward, simulation_table=False)[
+                    "simulated"
+                ]
+                - self.objective.simulate(backward, simulation_table=False)[
+                    "simulated"
+                ]
             ) / (2 * step)
         return out

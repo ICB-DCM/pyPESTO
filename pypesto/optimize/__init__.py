@@ -26,3 +26,4 @@ from .optimizer import (
     ScipyOptimizer,
 )
 from .options import OptimizeOptions
+from .sbmlsim import SbmlsimOptimizer

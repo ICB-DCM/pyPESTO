@@ -344,6 +344,35 @@ class SbmlsimObjective(ObjectiveBase):
             dz_dx[k] = _dscale(p, scale_to) * _dunscale(value, scale_from)
         return z, dz_dx
 
+    def from_search(self, z: np.ndarray, x: np.ndarray) -> np.ndarray:
+        """Map a point of the search space of sbmlsim-core to a parameter vector.
+
+        The inverse of :meth:`to_search`.
+
+        Parameters
+        ----------
+        z:
+            The point of the search space of sbmlsim-core, in the order of
+            the estimated parameters of the PEtab problem.
+        x:
+            The full parameter vector, on the scales ``x_scales``, whose
+            entries which the PEtab problem does not estimate are kept.
+
+        Returns
+        -------
+        The full parameter vector at ``z``, on the scales ``x_scales``.
+        """
+        out = np.array(x, dtype=float)
+        for value, i, scale_from, scale_to in zip(
+            np.asarray(z, dtype=float),
+            self._index,
+            self._scales_from,
+            self._scales_to,
+            strict=True,
+        ):
+            out[i] = _scale(_unscale(value, scale_to), scale_from)
+        return out
+
     def parameter_values(self, x: np.ndarray) -> dict[str, float]:
         """Get the values of the estimated parameters on linear scale.
 
@@ -424,25 +453,59 @@ class SbmlsimObjective(ObjectiveBase):
             ret[HESS] = np.full((dim, dim), np.nan)
         return ret
 
-    def simulate(self, x: np.ndarray) -> dict[str, Any]:
+    def simulate(
+        self,
+        x: np.ndarray,
+        sensitivities: bool = False,
+        simulation_table: bool = True,
+    ) -> dict[str, Any]:
         """Simulate the PEtab problem at a parameter vector.
 
         Parameters
         ----------
         x:
             The full parameter vector, on the scales ``x_scales``.
+        sensitivities:
+            Whether to integrate the forward sensitivities of the
+            experiments, for the derivatives of the simulated observables
+            ``simulated_sensitivities``.
+        simulation_table:
+            Whether to include the PEtab simulation table.
 
         Returns
         -------
         The evaluation of sbmlsim-core: the log-likelihood ``llh``, ``chi2``,
-        the simulated observables ``simulated`` and the noise ``sigma`` of
-        every measurement, and the PEtab simulation table as TSV
-        (``simulation_table``).
+        the simulated observables ``simulated``, the noise ``sigma`` and the
+        log-likelihood ``log_likelihoods`` of every measurement, the PEtab
+        simulation table as TSV (``simulation_table``) and the failed
+        simulations (``failures``). With ``sensitivities``,
+        ``simulated_sensitivities`` are the derivatives of ``simulated``
+        with respect to every entry of ``x`` on its scale,
+        ``(n_measurements, x.size)``, 0 for the entries which the PEtab
+        problem does not estimate and ``nan`` in the rows of a failed
+        simulation or one without sensitivities (algebraic rules, delays).
         """
+        x = np.asarray(x, dtype=float)
         values = self.parameter_values(x)
-        return self.sbmlsim_problem.evaluate(
-            [values[x_id] for x_id in self.fit_problem.parameters]
+        linear = [values[x_id] for x_id in self.fit_problem.parameters]
+        evaluation = self.sbmlsim_problem.evaluate(
+            linear,
+            simulation_table=simulation_table,
+            sensitivities=sensitivities,
         )
+        if sensitivities:
+            # the chain rule from the linear values to the scales of x
+            factors = np.array(
+                [
+                    _derivative(value, self.x_scales[i])
+                    for value, i in zip(linear, self._index, strict=True)
+                ]
+            )
+            derivatives = evaluation["simulated_sensitivities"] * factors
+            out = np.zeros((derivatives.shape[0], x.size))
+            out[:, self._index] = derivatives
+            evaluation["simulated_sensitivities"] = out
+        return evaluation
 
 
 def petab_files(
@@ -520,6 +583,15 @@ def _unscale(value: float, scale: str) -> float:
     if scale == LOG:
         return float(np.exp(value))
     return float(value)
+
+
+def _derivative(value: float, scale: str) -> float:
+    """Get the derivative of the linear value of a parameter on a scale."""
+    if scale == LOG10:
+        return float(value * np.log(10.0))
+    if scale == LOG:
+        return float(value)
+    return 1.0
 
 
 def _scale(value: float, scale: str) -> float:

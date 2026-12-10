@@ -299,6 +299,20 @@ def test_finite_differences_where_sensitivities_are_refused(caplog):
     fd = (objective(x + h) - objective(x - h)) / (2 * h)
     assert grad == pytest.approx(fd, rel=1e-4)
 
+    # the output sensitivities of a predictor are central differences too
+    from pypesto.predict import SbmlsimPredictor
+
+    predictor = SbmlsimPredictor(objective)
+    (condition,) = predictor(x, sensi_orders=(0, 1)).conditions
+    outputs = [
+        predictor(x + sign * h).conditions[0].output for sign in (1, -1)
+    ]
+    np.testing.assert_allclose(
+        condition.output_sensi[:, 0, :],
+        (outputs[0] - outputs[1]) / (2 * h),
+        rtol=1e-4,
+    )
+
     # a pickled copy builds the differences right away, without a warning
     caplog.clear()
     with caplog.at_level(logging.WARNING):
@@ -538,17 +552,17 @@ def test_predictor():
     assert low.output_ids == ["obs_x", "obs_2x"]
     assert low.x_names == ["k"]
 
-    # the central differences of the outputs
+    # the forward sensitivities of the outputs
     assert low.output_sensi.shape == (2, 1, 2)
     np.testing.assert_allclose(
         low.output_sensi[:, 0, :],
         [[dx_dk(1, 1), nan], [dx_dk(1, 2), 2 * dx_dk(1, 2)]],
-        rtol=1e-5,
+        rtol=1e-7,
     )
     np.testing.assert_allclose(
         high.output_sensi[:, 0, :],
         [[dx_dk(2, 1), nan], [nan, 2 * dx_dk(2, 3)]],
-        rtol=1e-5,
+        rtol=1e-7,
     )
 
     # the log-likelihood of every experiment, and the noise of its outputs
@@ -846,3 +860,102 @@ def test_engine_tasks(boehm):
             ]
         )
     del objective
+
+
+def test_sbmlsim_optimizer(boehm):
+    """The starts of the optimizer of sbmlsim-core run together in Rust."""
+    problem, x = boehm
+    problem = copy.deepcopy(problem)
+    rng = np.random.default_rng(0)
+    starts = rng.uniform(problem.lb, problem.ub, size=(4, problem.dim))
+    problem.set_x_guesses([problem.get_full_vector(x0) for x0 in starts])
+    optimizer = pypesto.optimize.SbmlsimOptimizer({"max_iterations": 50})
+    assert optimizer.is_least_squares()
+    assert "max_iterations" in repr(optimizer)
+
+    together = pypesto.optimize.minimize(
+        problem=problem,
+        optimizer=optimizer,
+        n_starts=4,
+        engine=SbmlsimEngine(threads=4),
+        progress_bar=False,
+    )
+    alone = pypesto.optimize.minimize(
+        problem=problem,
+        optimizer=optimizer,
+        n_starts=4,
+        engine=pypesto.engine.SingleCoreEngine(),
+        progress_bar=False,
+    )
+    objective = sbmlsim_objective(problem)
+    for a, b in zip(
+        sorted(together.optimize_result.list, key=lambda r: r.id),
+        sorted(alone.optimize_result.list, key=lambda r: r.id),
+        strict=True,
+    ):
+        # a run of a start is the same on its own and beside the others
+        assert np.array_equal(a.x, b.x)
+        assert a.fval == b.fval
+        assert a.x.size == problem.dim_full
+        assert a.fval == pytest.approx(
+            problem.objective(a.x[problem.x_free_indices])
+        )
+        assert a.fval <= a.fval0
+        assert a.fval0 == pytest.approx(
+            problem.objective(problem.get_reduced_vector(a.x0)), rel=1e-10
+        )
+        assert a.message in pypesto.optimize.sbmlsim.EXITFLAGS
+        assert a.exitflag == pypesto.optimize.sbmlsim.EXITFLAGS[a.message]
+        assert a.n_res == a.n_fval > 0 and a.n_sres == a.n_grad > 0
+        assert a.time > 0 and a.grad.size == problem.dim_full
+    # the settings of the optimizer of sbmlsim-core
+    settings = optimizer.settings(objective)
+    assert settings["max_iterations"] == 50
+    assert settings["cost_tolerance"] == max(RTOL, 1e-8)
+    assert not optimizer._runs
+
+
+def test_sbmlsim_optimizer_refusals(boehm):
+    """The optimizer refuses objectives and fixed parameters it cannot run."""
+    problem, x = boehm
+    optimizer = pypesto.optimize.SbmlsimOptimizer()
+    fixed = copy.deepcopy(problem)
+    fixed.fix_parameters([0], [x[0]])
+    with pytest.raises(ValueError, match="fix them in its parameter table"):
+        optimizer.minimize(fixed, x0=x[1:], id="0")
+    other = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: 0.0), lb=[0.0], ub=[1.0]
+    )
+    with pytest.raises(ValueError, match="SbmlsimObjective, not a Objective"):
+        optimizer.minimize(other, x0=np.array([0.5]), id="0")
+    with pytest.raises(ValueError, match="unknown field"):
+        pypesto.optimize.SbmlsimOptimizer({"unknown": 1}).minimize(
+            problem, x0=x, id="0"
+        )
+    # a start whose integration fails is a failed start, beside the others
+    objective = SbmlsimObjective(
+        blowup_files(), "problem.yaml", x_scales=["lin"]
+    )
+    blowup = pypesto.Problem(objective=objective, lb=[0.01], ub=[10.0])
+    blowup.set_x_guesses([[0.1], [2.0]])
+    result = pypesto.optimize.minimize(
+        problem=blowup,
+        optimizer=optimizer,
+        n_starts=2,
+        engine=SbmlsimEngine(),
+        progress_bar=False,
+    )
+    flags = {r.id: r.exitflag for r in result.optimize_result.list}
+    assert flags["1"] == -1 and flags["0"] > 0
+    failed = next(r for r in result.optimize_result.list if r.id == "1")
+    assert "simulation of the optimum failed" in failed.message
+    # a run which sbmlsim-core failed
+    optimizer._runs["0"] = {"error": "the run failed", "x": np.array([0.1])}
+    result = optimizer.minimize(
+        blowup,
+        x0=np.array([0.1]),
+        id="0",
+        optimize_options=pypesto.optimize.OptimizeOptions(),
+    )
+    assert result.exitflag == -1 and result.message == "the run failed"
+    assert not optimizer._runs
