@@ -9,7 +9,7 @@
     "pypesto": "0.8.0",
     "amici": "1.2.0",
     "roadrunner": "2.12.0",
-    "sbmlsim_core": "0.76.0+a2fb5869"
+    "sbmlsim_core": "0.78.0"
   },
   "tolerances": {
     "relative": 1e-08,
@@ -20,8 +20,8 @@
       "simulator": "amici",
       "threads": 1,
       "fval": -53.083792070506775,
-      "fun_ms": 9.016064699972048,
-      "fun_grad_ms": 204.57499254844151
+      "fun_ms": 5.859161874977872,
+      "fun_grad_ms": 139.22243919980247
     },
     {
       "simulator": "roadrunner",
@@ -32,16 +32,192 @@
       "simulator": "sbmlsim",
       "threads": 1,
       "fval": -53.083790116282216,
-      "fun_ms": 1.9095469993771985,
-      "fun_grad_ms": 27.47643019829411
+      "fun_ms": 2.673099854728207,
+      "fun_grad_ms": 31.190167439635843
     },
     {
       "simulator": "sbmlsim",
       "threads": 20,
       "fval": -53.083790116282216,
-      "fun_ms": 0.8597786509199068,
-      "fun_grad_ms": 10.805333248572424
+      "fun_ms": 1.0295278346166015,
+      "fun_grad_ms": 11.042015450075269
     }
   ],
-  "multistart": []
+  "multistart": [
+    {
+      "simulator": "amici",
+      "optimizer": "fides",
+      "engine": "MultiProcessEngine",
+      "processes": 20,
+      "threads": 1,
+      "wall_s": 180.46815623296425,
+      "best_fval": 911.0211693200404,
+      "converged": 1,
+      "n_fval": 5512,
+      "n_grad": 5512
+    },
+    {
+      "simulator": "sbmlsim",
+      "optimizer": "fides",
+      "engine": "SingleCoreEngine",
+      "processes": 1,
+      "threads": 20,
+      "wall_s": 171.59001484303735,
+      "best_fval": 46.36497312634947,
+      "converged": 1,
+      "n_fval": 9932,
+      "n_grad": 9932
+    },
+    {
+      "simulator": "sbmlsim",
+      "optimizer": "fides",
+      "engine": "MultiProcessEngine",
+      "processes": 20,
+      "threads": 1,
+      "wall_s": 134.9060215150239,
+      "best_fval": 46.36497312634947,
+      "converged": 1,
+      "n_fval": 9932,
+      "n_grad": 9932
+    },
+    {
+      "simulator": "amici",
+      "optimizer": "scipy_ls_trf",
+      "engine": "MultiProcessEngine",
+      "processes": 20,
+      "threads": 1,
+      "wall_s": 97.30896134895738,
+      "best_fval": 964.6275845590962,
+      "converged": 1,
+      "n_fval": 3238,
+      "n_grad": 2727
+    },
+    {
+      "simulator": "sbmlsim",
+      "optimizer": "scipy_ls_trf",
+      "engine": "MultiProcessEngine",
+      "processes": 20,
+      "threads": 1,
+      "wall_s": 68.43649110302795,
+      "best_fval": 697.7743420998204,
+      "converged": 1,
+      "n_fval": 8140,
+      "n_grad": 7121
+    },
+    {
+      "simulator": "sbmlsim",
+      "optimizer": "sbmlsim",
+      "engine": "SingleCoreEngine",
+      "processes": 1,
+      "threads": 20,
+      "wall_s": 93.49260425090324,
+      "best_fval": 950.5661952779337,
+      "converged": 1,
+      "n_fval": 7562,
+      "n_grad": 6487
+    },
+    {
+      "simulator": "sbmlsim",
+      "optimizer": "sbmlsim",
+      "engine": "MultiProcessEngine",
+      "processes": 20,
+      "threads": 1,
+      "wall_s": 50.72482621099334,
+      "best_fval": 950.5661952779337,
+      "converged": 1,
+      "n_fval": 7562,
+      "n_grad": 6487
+    }
+  ],
+  "sampling": [
+    {
+      "sampler": "parallel_tempering",
+      "simulator": "amici",
+      "threads": 1,
+      "batch": false,
+      "samples": 1000,
+      "evaluations": 40000,
+      "wall_s": 140.8624546949286,
+      "evaluations_per_s": 283.96495067922524,
+      "best_neglogpost": -28.249893212909896
+    },
+    {
+      "sampler": "parallel_tempering",
+      "simulator": "sbmlsim",
+      "threads": 1,
+      "batch": false,
+      "samples": 1000,
+      "evaluations": 40000,
+      "wall_s": 70.03199030691758,
+      "evaluations_per_s": 571.1675453560385,
+      "best_neglogpost": -46.07081945263417
+    },
+    {
+      "sampler": "parallel_tempering",
+      "simulator": "sbmlsim",
+      "threads": 20,
+      "batch": false,
+      "samples": 1000,
+      "evaluations": 40000,
+      "wall_s": 38.73863846505992,
+      "evaluations_per_s": 1032.5608122773276,
+      "best_neglogpost": -46.07081945263417
+    },
+    {
+      "sampler": "parallel_tempering",
+      "simulator": "sbmlsim",
+      "threads": 20,
+      "batch": true,
+      "samples": 1000,
+      "evaluations": 40000,
+      "wall_s": 19.38031467597466,
+      "evaluations_per_s": 2063.949975465935,
+      "best_neglogpost": 3.7265918538487313
+    },
+    {
+      "sampler": "emcee",
+      "simulator": "amici",
+      "threads": 1,
+      "batch": false,
+      "samples": 1000,
+      "evaluations": 40000,
+      "wall_s": 148.9458492079284,
+      "evaluations_per_s": 268.55397590945955,
+      "best_neglogpost": -53.062200054454394
+    },
+    {
+      "sampler": "emcee",
+      "simulator": "sbmlsim",
+      "threads": 1,
+      "batch": false,
+      "samples": 1000,
+      "evaluations": 40000,
+      "wall_s": 56.4266400890192,
+      "evaluations_per_s": 708.8850219842192,
+      "best_neglogpost": -53.062192905625125
+    },
+    {
+      "sampler": "emcee",
+      "simulator": "sbmlsim",
+      "threads": 20,
+      "batch": false,
+      "samples": 1000,
+      "evaluations": 40000,
+      "wall_s": 27.165463252924383,
+      "evaluations_per_s": 1472.4578641482938,
+      "best_neglogpost": -53.062192905625125
+    },
+    {
+      "sampler": "emcee",
+      "simulator": "sbmlsim",
+      "threads": 20,
+      "batch": true,
+      "samples": 1000,
+      "evaluations": 40000,
+      "wall_s": 10.43714815902058,
+      "evaluations_per_s": 3832.464519096526,
+      "best_neglogpost": -53.06219290562876
+    }
+  ],
+  "profiles": []
 }
