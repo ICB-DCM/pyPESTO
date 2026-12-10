@@ -201,6 +201,7 @@ doc = [
   "pypesto[petab]",
   "pypesto[jax]",
   "pypesto[roadrunner]",
+  "pypesto[sbmlsim]",
 ]
 
 all = [

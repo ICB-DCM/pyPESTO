@@ -136,8 +136,7 @@ class SbmlsimObjective(ObjectiveBase):
         if sbmlsim_core is None:
             raise ImportError(
                 "The `sbmlsim-core` package is required for the sbmlsim "
-                "objective. Install it via `pip install pypesto[sbmlsim]` "
-                "(Python 3.14 or newer)."
+                "objective. Install it via `pip install pypesto[sbmlsim]`."
             )
         if jacobian is not None and jacobian not in JACOBIANS:
             raise ValueError(
