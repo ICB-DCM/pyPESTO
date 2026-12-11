@@ -63,11 +63,11 @@ LLH_TYPES = {
         -np.log(2 * sigma) - (np.abs(measurement - simulation) / sigma)
     ),
     "log_laplace": lambda measurement, simulation, sigma: (
-        -np.log(2 * sigma * simulation)
+        -np.log(2 * sigma * measurement)
         - (np.abs(np.log(measurement) - np.log(simulation)) / sigma)
     ),
     "log10_laplace": lambda measurement, simulation, sigma: (
-        -np.log(2 * sigma * simulation * np.log(10))
+        -np.log(2 * sigma * measurement * np.log(10))
         - (np.abs(np.log10(measurement) - np.log10(simulation)) / sigma)
     ),
 }
