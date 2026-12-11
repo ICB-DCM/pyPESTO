@@ -144,6 +144,13 @@ def history_decorator(minimize):
                 trace = "\n".join(traceback.format_exception(*sys.exc_info()))
 
                 logger.error(f"start {id} failed:\n{trace}")
+                try:
+                    objective.history.finalize(message=str(err), exitflag=-1)
+                except Exception as final_err:
+                    # e.g. the HDF5 id is already used
+                    logger.warning(
+                        f"start {id}: history not finalized: {final_err}"
+                    )
                 result = OptimizerResult(
                     x0=x0,
                     exitflag=-1,
