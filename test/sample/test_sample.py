@@ -199,6 +199,40 @@ def test_multiple_startpoints():
     ] == x0s
 
 
+@pytest.mark.parametrize(
+    "x0",
+    [
+        np.array([[0.1, 0.2], [-0.1, 0.3], [0.2, -0.2]]),  # 2D array
+        [np.array([0.1, 0.2]), np.array([-0.1, 0.3])],  # list of 1D arrays
+        np.array([[0.1, 0.2]]),  # single row
+        np.array([0.1, 0.2]),  # single 1D vector
+        None,  # nothing given
+    ],
+    ids=["2d-array", "list", "single-row", "1d", "none"],
+)
+def test_emcee_x0_shapes(x0):
+    """Regression test for #1848: EmceeSampler accepts all x0 shapes."""
+    pytest.importorskip("emcee")
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: 0.5 * float(np.sum(x**2))),
+        lb=-5 * np.ones(2),
+        ub=5 * np.ones(2),
+    )
+    nwalkers = 6
+    sampler = sample.EmceeSampler(nwalkers=nwalkers)
+    sampler.initialize(problem, x0)
+
+    # the given vectors are used as walker starting positions
+    if x0 is not None:
+        given = np.atleast_2d(np.asarray(x0))
+        for x in given:
+            assert any(np.allclose(x, w) for w in sampler.state)
+
+    sampler.sample(N_SAMPLE_FEW)
+    trace_x = sampler.get_samples().trace_x
+    assert trace_x.shape == (1, nwalkers * N_SAMPLE_FEW, 2)
+
+
 def test_regularize_covariance():
     """
     Make sure that `regularize_covariance` renders symmetric matrices
