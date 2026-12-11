@@ -39,6 +39,10 @@ from ..objective import AggregatedObjective, AmiciObjective, ObjectiveBase
 from ..objective.priors import NegLogParameterPriors, get_parameter_prior_dict
 from ..predict import AmiciPredictor
 from ..problem import HierarchicalProblem, Problem
+from ..problem.base import (
+    _suppress_x_guesses_argument_warning,
+    _warn_x_guesses_argument,
+)
 from ..result import PredictionResult
 from ..startpoint import StartpointMethod
 from .objective_creator import (
@@ -475,6 +479,10 @@ class PetabImporter:
             Guesses for the parameter values, shape (g, dim), where g denotes
             the number of guesses. These are used as start points in the
             optimization.
+
+            .. deprecated::
+                Pass explicit starting points via
+                ``pypesto.optimize.minimize(..., startpoints=...)`` instead.
         problem_kwargs:
             Passed to :meth:`pypesto.problem.Problem.__init__`.
         startpoint_kwargs:
@@ -488,6 +496,11 @@ class PetabImporter:
         -------
         A :class:`pypesto.problem.Problem` for the objective.
         """
+        if x_guesses is not None:
+            _warn_x_guesses_argument(
+                "PetabImporter.create_problem", stacklevel=3
+            )
+
         if objective is None:
             self.objective_constructor = self.create_objective_creator(
                 kwargs.pop("simulator_type", self.simulator_type),
@@ -576,21 +589,22 @@ class PetabImporter:
         else:
             problem_class = Problem
 
-        problem = problem_class(
-            objective=objective,
-            lb=lb,
-            ub=ub,
-            x_fixed_indices=x_fixed_indices,
-            x_fixed_vals=x_fixed_vals,
-            x_guesses=x_guesses,
-            x_names=x_ids,
-            x_scales=x_scales,
-            x_priors_defs=prior,
-            startpoint_method=self.create_startpoint_method(
-                **startpoint_kwargs
-            ),
-            **problem_kwargs,
-        )
+        with _suppress_x_guesses_argument_warning():
+            problem = problem_class(
+                objective=objective,
+                lb=lb,
+                ub=ub,
+                x_fixed_indices=x_fixed_indices,
+                x_fixed_vals=x_fixed_vals,
+                x_guesses=x_guesses,
+                x_names=x_ids,
+                x_scales=x_scales,
+                x_priors_defs=prior,
+                startpoint_method=self.create_startpoint_method(
+                    **startpoint_kwargs
+                ),
+                **problem_kwargs,
+            )
 
         return problem
 

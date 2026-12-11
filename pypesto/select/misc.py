@@ -16,6 +16,10 @@ from ..objective import Objective
 from ..optimize import Optimizer
 from ..petab import PetabImporter
 from ..problem import Problem
+from ..problem.base import (
+    _suppress_x_guesses_argument_warning,
+    _warn_x_guesses_argument,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +46,10 @@ def model_to_pypesto_problem(
         Values in `x_guess` for parameters that are not estimated will be
         ignored and replaced with their value from the PEtab Select model, if
         defined, else their nominal value in the PEtab parameters table.
+
+        .. deprecated::
+            Pass explicit starting points via
+            ``pypesto.optimize.minimize(..., startpoints=...)`` instead.
     hierarchical:
         Whether the problem involves hierarchical optimization.
 
@@ -53,6 +61,7 @@ def model_to_pypesto_problem(
 
     corrected_x_guesses = None
     if x_guesses is not None:
+        _warn_x_guesses_argument("model_to_pypesto_problem", stacklevel=3)
         corrected_x_guesses = correct_x_guesses(
             x_guesses=x_guesses,
             model=model,
@@ -72,10 +81,11 @@ def model_to_pypesto_problem(
         objective = factory.create_objective(
             model=amici_model,
         )
-    pypesto_problem = importer.create_problem(
-        objective=objective,
-        x_guesses=corrected_x_guesses,
-    )
+    with _suppress_x_guesses_argument_warning():
+        pypesto_problem = importer.create_problem(
+            objective=objective,
+            x_guesses=corrected_x_guesses,
+        )
     return pypesto_problem
 
 

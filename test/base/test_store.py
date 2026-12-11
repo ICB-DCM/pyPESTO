@@ -134,6 +134,28 @@ def test_storage_problem(hdf5_file):
             assert not isinstance(read_problem.__dict__[attr], np.ndarray)
 
 
+def test_storage_problem_x_guesses(hdf5_file):
+    """The deprecated `x_guesses` survive HDF5 storage, under the key used
+    before the attribute became private."""
+    import h5py
+
+    with pytest.warns(DeprecationWarning, match="x_guesses"):
+        problem = pypesto.Problem(
+            objective=pypesto.Objective(fun=lambda x: 0.0),
+            lb=[0, 0],
+            ub=[1, 1],
+            x_guesses=[[0.1, 0.2]],
+        )
+    ProblemHDF5Writer(hdf5_file).write(problem)
+    with h5py.File(hdf5_file, "r") as f:
+        assert set(f["problem"]) & {"x_guesses_full", "_x_guesses_full"} == {
+            "x_guesses_full"
+        }
+
+    read_problem = ProblemHDF5Reader(hdf5_file).read()
+    np.testing.assert_array_equal(read_problem._x_guesses_full, [[0.1, 0.2]])
+
+
 def test_storage_trace(hdf5_file):
     objective1 = pypesto.Objective(
         fun=so.rosen, grad=so.rosen_der, hess=so.rosen_hess
@@ -148,12 +170,8 @@ def test_storage_trace(hdf5_file):
     startpoints = pypesto.startpoint.latin_hypercube(
         n_starts=n_starts, lb=lb, ub=ub
     )
-    problem1 = pypesto.Problem(
-        objective=objective1, lb=lb, ub=ub, x_guesses=startpoints
-    )
-    problem2 = pypesto.Problem(
-        objective=objective2, lb=lb, ub=ub, x_guesses=startpoints
-    )
+    problem1 = pypesto.Problem(objective=objective1, lb=lb, ub=ub)
+    problem2 = pypesto.Problem(objective=objective2, lb=lb, ub=ub)
 
     optimizer1 = optimize.ScipyOptimizer(options={"maxiter": 10})
     optimizer2 = optimize.ScipyOptimizer(options={"maxiter": 10})
@@ -166,6 +184,7 @@ def test_storage_trace(hdf5_file):
         problem=problem1,
         optimizer=optimizer1,
         n_starts=n_starts,
+        startpoints=startpoints,
         history_options=history_options_hdf5,
         progress_bar=False,
     )
@@ -176,6 +195,7 @@ def test_storage_trace(hdf5_file):
         problem=problem2,
         optimizer=optimizer2,
         n_starts=n_starts,
+        startpoints=startpoints,
         history_options=history_options_memory,
         progress_bar=False,
     )
@@ -223,9 +243,7 @@ def test_storage_profiling():
     startpoints = pypesto.startpoint.latin_hypercube(
         n_starts=n_starts, lb=lb, ub=ub
     )
-    problem = pypesto.Problem(
-        objective=objective, lb=lb, ub=ub, x_guesses=startpoints
-    )
+    problem = pypesto.Problem(objective=objective, lb=lb, ub=ub)
 
     optimizer = optimize.ScipyOptimizer()
 
@@ -233,6 +251,7 @@ def test_storage_profiling():
         problem=problem,
         optimizer=optimizer,
         n_starts=n_starts,
+        startpoints=startpoints,
         progress_bar=False,
     )
     profile_original = profile.parameter_profile(
@@ -343,9 +362,7 @@ def test_storage_sampling():
     startpoints = pypesto.startpoint.latin_hypercube(
         n_starts=n_starts, lb=lb, ub=ub
     )
-    problem = pypesto.Problem(
-        objective=objective, lb=lb, ub=ub, x_guesses=startpoints
-    )
+    problem = pypesto.Problem(objective=objective, lb=lb, ub=ub)
 
     optimizer = optimize.ScipyOptimizer()
 
@@ -353,6 +370,7 @@ def test_storage_sampling():
         problem=problem,
         optimizer=optimizer,
         n_starts=n_starts,
+        startpoints=startpoints,
         progress_bar=False,
     )
     x_0 = result_optimization.optimize_result[0]["x"]

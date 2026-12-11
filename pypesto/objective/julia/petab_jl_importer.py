@@ -10,6 +10,10 @@ import numpy as np
 
 from pypesto.objective.julia import PEtabJlObjective
 from pypesto.problem import Problem
+from pypesto.problem.base import (
+    _suppress_x_guesses_argument_warning,
+    _warn_x_guesses_argument,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +161,10 @@ class PetabJlImporter:
         x_guesses:
             Guesses for the parameter values, shape (g, dim), where g denotes the
             number of guesses. These are used as start points in the optimization.
+
+            .. deprecated::
+                Pass explicit starting points via
+                ``pypesto.optimize.minimize(..., startpoints=...)`` instead.
         lb_init, ub_init:
             The lower and upper bounds for initialization, typically for defining
             search start points.
@@ -165,19 +173,24 @@ class PetabJlImporter:
             Whether to precompile the julia module for speed up in
             multistart optimization.
         """
+        if x_guesses is not None:
+            _warn_x_guesses_argument(
+                "PetabJlImporter.create_problem", stacklevel=3
+            )
         obj = self.create_objective(precompile=precompile)
         lb = np.asarray(self.petab_jl_problem.lower_bounds)
         ub = np.asarray(self.petab_jl_problem.upper_bounds)
 
-        return Problem(
-            objective=obj,
-            lb=lb,
-            ub=ub,
-            x_guesses=x_guesses,
-            x_names=obj.x_names,
-            lb_init=lb_init,
-            ub_init=ub_init,
-        )
+        with _suppress_x_guesses_argument_warning():
+            return Problem(
+                objective=obj,
+                lb=lb,
+                ub=ub,
+                x_guesses=x_guesses,
+                x_names=obj.x_names,
+                lb_init=lb_init,
+                ub_init=ub_init,
+            )
 
 
 def _get_default_options(

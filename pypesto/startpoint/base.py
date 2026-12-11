@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import warnings
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -27,6 +28,7 @@ class StartpointMethod(ABC):
         self,
         n_starts: int,
         problem: pypesto.problem.Problem,
+        startpoints: np.ndarray | None = None,
     ) -> np.ndarray:
         """Generate startpoints.
 
@@ -34,6 +36,10 @@ class StartpointMethod(ABC):
         ----------
         n_starts: Number of starts.
         problem: Problem specifying e.g. dimensions, bounds, and guesses.
+        startpoints:
+            Explicit points to use as the first startpoints, shape
+            ``(k, problem.dim)`` with ``k <= n_starts``. Any remaining
+            startpoints are generated as usual.
 
         Returns
         -------
@@ -48,8 +54,14 @@ class NoStartpoints(StartpointMethod):
         self,
         n_starts: int,
         problem: pypesto.problem.Problem,
+        startpoints: np.ndarray | None = None,
     ) -> np.ndarray:
         """Generate a (n_starts, dim) nan matrix."""
+        if startpoints is not None and len(startpoints) > 0:
+            raise ValueError(
+                "Explicit `startpoints` were provided, but this optimizer "
+                "does not use startpoints."
+            )
         startpoints = np.full(shape=(n_starts, problem.dim), fill_value=np.nan)
         return startpoints
 
@@ -69,6 +81,11 @@ class CheckedStartpoints(StartpointMethod, ABC):
         ----------
         use_guesses:
             Whether to use guesses provided in the problem.
+
+            .. deprecated::
+                ``problem.x_guesses`` is deprecated. Pass explicit starting
+                points via ``pypesto.optimize.minimize(...,
+                startpoints=...)`` instead.
         check_fval:
             Whether to check function values at the startpoint, and resample
             if not finite.
@@ -84,31 +101,52 @@ class CheckedStartpoints(StartpointMethod, ABC):
         self,
         n_starts: int,
         problem: pypesto.problem.Problem,
+        startpoints: np.ndarray | None = None,
     ) -> np.ndarray:
         """Generate checked startpoints."""
-        # shape: (n_guesses, dim)
-        x_guesses = problem.x_guesses
-        if not self.use_guesses:
-            x_guesses = np.zeros(shape=(0, problem.dim))
         dim = problem.dim
+
+        # shape: (k, dim)
+        x_explicit = (
+            np.zeros(shape=(0, dim))
+            if startpoints is None
+            else validate_startpoints(
+                startpoints, n_starts=n_starts, problem=problem
+            )
+        )
+
+        # shape: (n_guesses, dim). `problem.x_guesses` is deprecated;
+        # bypass the public property to avoid an extra warning on read,
+        # and only warn if the deprecated guesses are actually used here.
+        x_guesses = np.zeros(shape=(0, dim))
+        if self.use_guesses:
+            x_guesses = problem._x_guesses_full[:, problem.x_free_indices]
+            if x_guesses.shape[0] > 0:
+                warnings.warn(
+                    "`problem.x_guesses` is deprecated and will be removed "
+                    "in a future release. Pass explicit starting points via "
+                    "`pypesto.optimize.minimize(..., startpoints=...)` "
+                    "instead.",
+                    DeprecationWarning,
+                    stacklevel=2,
+                )
+
+        x_have = np.vstack([x_explicit, x_guesses])
         lb, ub = problem.lb_init, problem.ub_init
 
         # number of required startpoints
-        n_guesses = x_guesses.shape[0]
-        n_required = n_starts - n_guesses
+        n_have = x_have.shape[0]
+        n_required = n_starts - n_have
 
         if n_required <= 0:
-            return x_guesses[:n_starts, :]
+            # surplus (deprecated) guesses are dropped
+            return x_have[:n_starts, :]
 
         # apply startpoint method
         x_sampled = self.sample(
             n_starts=n_required, lb=lb, ub=ub, priors=problem.x_priors
         )
-
-        # assemble
-        xs = np.zeros(shape=(n_starts, dim))
-        xs[0:n_guesses, :] = x_guesses
-        xs[n_guesses:n_starts, :] = x_sampled
+        xs = np.vstack([x_have, x_sampled])
 
         # check, resample and order startpoints
         xs = self.check_and_resample(
@@ -249,6 +287,49 @@ class FunctionStartpoints(CheckedStartpoints):
     ) -> np.ndarray:
         """Call function."""
         return self.function(n_starts=n_starts, lb=lb, ub=ub, priors=priors)
+
+
+def validate_startpoints(
+    startpoints: np.ndarray | Iterable[Iterable[float]],
+    n_starts: int,
+    problem: pypesto.problem.Problem,
+) -> np.ndarray:
+    """Check explicitly provided startpoints.
+
+    Raises if `startpoints` does not have shape ``(k, problem.dim)`` with
+    ``k <= n_starts``. Warns if any startpoint violates the bounds of
+    `problem`.
+
+    Parameters
+    ----------
+    startpoints: The startpoints, in the free-parameter space of `problem`.
+    n_starts: The total number of startpoints.
+    problem: The problem the startpoints are for.
+
+    Returns
+    -------
+    The startpoints as a float array of shape ``(k, problem.dim)``.
+    """
+    dim = problem.dim
+    xs = np.asarray(startpoints, dtype=float)
+    if xs.size == 0:
+        return np.zeros(shape=(0, dim))
+    if xs.ndim != 2 or xs.shape[1] != dim:
+        raise ValueError(
+            f"`startpoints` must have shape (k, {dim}), got {xs.shape}."
+        )
+    if xs.shape[0] > n_starts:
+        raise ValueError(
+            f"Got {xs.shape[0]} startpoints, but only {n_starts} starts "
+            "were requested."
+        )
+    if np.any(xs < problem.lb) or np.any(xs > problem.ub):
+        warnings.warn(
+            "Some of the provided startpoints violate the bounds of the "
+            "problem.",
+            stacklevel=2,
+        )
+    return xs
 
 
 def to_startpoint_method(
