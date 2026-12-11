@@ -199,6 +199,54 @@ def test_multiple_startpoints():
     ] == x0s
 
 
+@pytest.mark.parametrize("as_list", [False, True])
+def test_emcee_multiple_startpoints(as_list):
+    """Walkers of the emcee sampler start from several given vectors."""
+    pytest.importorskip("emcee")
+    objective = pypesto.Objective(fun=lambda x: 0.5 * float(np.sum(x**2)))
+    problem = pypesto.Problem(
+        objective=objective, lb=-5 * np.ones(2), ub=5 * np.ones(2)
+    )
+    x0s = np.random.default_rng(0).normal(scale=0.1, size=(3, 2))
+    nwalkers = 6
+
+    sampler = sample.EmceeSampler(nwalkers=nwalkers)
+    sampler.initialize(problem, list(x0s) if as_list else x0s)
+
+    # every given vector is a walker, the others are in the bounds
+    assert sampler.state.shape == (nwalkers, 2)
+    for x0 in x0s:
+        assert any(np.array_equal(x0, walker) for walker in sampler.state)
+    assert np.all(sampler.state >= problem.lb)
+    assert np.all(sampler.state <= problem.ub)
+    # the guesses of the problem are restored
+    assert problem.x_guesses_full.shape[0] == 0
+
+    result = sample.sample(
+        problem,
+        n_samples=N_SAMPLE_FEW,
+        x0=list(x0s) if as_list else x0s,
+        sampler=sample.EmceeSampler(nwalkers=nwalkers),
+        filename=None,
+    )
+    assert result.sample_result.trace_x.shape[1] == N_SAMPLE_FEW * nwalkers
+
+
+def test_emcee_single_startpoint_as_2d_array():
+    """A single start vector of the emcee sampler can be a 2D array of one row."""
+    pytest.importorskip("emcee")
+    problem = gaussian_problem()
+    x0 = np.array([[0.5]])
+
+    sampler = sample.EmceeSampler(nwalkers=4)
+    sampler.initialize(problem, x0)
+
+    # the vector is the first walker, the others are in a small ball around it
+    assert sampler.state.shape == (4, 1)
+    assert sampler.state[0, 0] == 0.5
+    np.testing.assert_allclose(sampler.state[:, 0], 0.5, rtol=1e-3)
+
+
 def test_regularize_covariance():
     """
     Make sure that `regularize_covariance` renders symmetric matrices
