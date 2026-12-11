@@ -6,6 +6,8 @@ Package-wide utilities.
 
 """
 
+import os
+import warnings
 from collections.abc import Callable, Sequence
 from numbers import Number
 from operator import itemgetter
@@ -320,3 +322,20 @@ def tqdm(*args, enable: bool = None, **kwargs):
     if disable is not None:
         kwargs["disable"] = disable
     return _tqdm(*args, **kwargs)
+
+
+_PYPESTO_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
+
+
+def _warn_x_guesses_deprecated(subject: str) -> None:
+    """Warn that `subject`, related to `x_guesses`, is deprecated.
+
+    The warning is attributed to the first caller outside pyPESTO.
+    """
+    warnings.warn(
+        f"{subject} is deprecated and will be removed in a future release. "
+        "Pass explicit starting points via "
+        "`pypesto.optimize.minimize(..., startpoints=...)` instead.",
+        DeprecationWarning,
+        skip_file_prefixes=(_PYPESTO_DIR,),
+    )
