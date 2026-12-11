@@ -1,3 +1,4 @@
+import copy
 import logging
 from collections.abc import Callable, Iterable
 from warnings import warn
@@ -106,7 +107,10 @@ def minimize(
     # history options
     if history_options is None:
         history_options = HistoryOptions()
-    history_options = HistoryOptions.assert_instance(history_options)
+    # work on a copy: the per-start file template must not leak to the caller
+    history_options = copy.copy(
+        HistoryOptions.assert_instance(history_options)
+    )
 
     # reuse a single HDF5 history file (HistoryOptions forces "{id}" on CSV)
     history_file = history_options.storage_file
@@ -165,7 +169,7 @@ def minimize(
 
     # merge hdf5 history files
     if history_requires_postprocessing:
-        postprocess_hdf5_history(ret, history_file, history_options)
+        postprocess_hdf5_history(ret, history_file)
 
     # aggregate results
     for optimizer_result in ret:
