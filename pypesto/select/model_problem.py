@@ -1,16 +1,26 @@
 """Calibrate a PEtab Select model with pyPESTO."""
 
+import inspect
 import time
+import warnings
 from collections.abc import Callable
 from typing import Any, Optional
 
+import numpy as np
+import petab_select.ui
 from petab_select import Criterion, Model
+from petab_select.constants import PETAB_PROBLEM
 
 from ..objective import ObjectiveBase
 from ..optimize import minimize
 from ..problem import Problem
 from ..result import OptimizerResult, Result
-from .misc import SacessMinimizeMethod, model_to_pypesto_problem
+from ..startpoint import NoStartpoints, to_startpoint_method
+from .misc import (
+    SacessMinimizeMethod,
+    correct_x_guesses,
+    model_to_pypesto_problem,
+)
 
 OBJECTIVE_CUSTOMIZER_TYPE = Callable[[ObjectiveBase], None]
 TYPE_POSTPROCESSOR = Callable[["ModelProblem"], None]  # noqa: F821
@@ -38,7 +48,10 @@ class ModelProblem:
         The optimization method, which should take a :class:``Problem`` as its
         only required positional argument, and return a :class:``Result`` that
         contains an :class:``OptimizerResult``. Other arguments can be provided
-        as keyword arguments, via ``minimize_options``.
+        as keyword arguments, via ``minimize_options``. If `x_guess` is set,
+        the method is additionally called with a ``startpoints`` keyword
+        argument, as for :func:`pypesto.optimize.minimize`, if it and the
+        problem's startpoint method accept one.
     minimize_options:
         Keyword argument options that will be passed on to `minimize_method`.
     minimize_result:
@@ -61,7 +74,11 @@ class ModelProblem:
         If `False`, the model will not be tested.
     x_guess:
         A single startpoint, that will be used as one of the
-        startpoints in the multi-start optimization.
+        startpoints in the multi-start optimization. Values are matched to
+        the parameters of `pypesto_problem` by parameter ID.
+    startpoints:
+        The startpoints derived from `x_guess`, in the free-parameter space
+        of `pypesto_problem`, or ``None``.
     """
 
     def __init__(
@@ -114,9 +131,11 @@ class ModelProblem:
 
         if self.valid:
             self.pypesto_problem = self.model_to_pypesto_problem_method(
-                self.model,
-                x_guesses=None if self.x_guess is None else [self.x_guess],
+                self.model
             )
+            self.startpoints = None
+            if self.x_guess is not None:
+                self.startpoints = self._x_guess_to_startpoints()
 
             if self.objective_customizer is not None:
                 self.objective_customizer(self.pypesto_problem.objective)
@@ -144,6 +163,37 @@ class ModelProblem:
                 else:
                     self.set_result(self.minimize())
 
+    def _x_guess_to_startpoints(self) -> np.ndarray:
+        """Convert `x_guess` to startpoints for `pypesto_problem`.
+
+        Values are matched by parameter ID, so this works for any parameter
+        order and subset in `pypesto_problem`, e.g., for hierarchical
+        problems without inner parameters.
+        """
+        petab_problem = petab_select.ui.model_to_petab(model=self.model)[
+            PETAB_PROBLEM
+        ]
+        (corrected_x_guess,) = correct_x_guesses(
+            x_guesses=[self.x_guess],
+            model=self.model,
+            petab_problem=petab_problem,
+        )
+        values = dict(
+            zip(
+                petab_problem.parameter_df.index,
+                corrected_x_guess,
+                strict=True,
+            )
+        )
+        x_names = self.pypesto_problem.x_names
+        free_ids = [x_names[i] for i in self.pypesto_problem.x_free_indices]
+        if missing := [x_id for x_id in free_ids if x_id not in values]:
+            raise ValueError(
+                "Cannot construct a startpoint from `x_guess`: no value "
+                f"for the estimated parameters {missing}."
+            )
+        return np.array([[values[x_id] for x_id in free_ids]], dtype=float)
+
     def minimize(self) -> Result:
         """Optimize the model.
 
@@ -152,14 +202,47 @@ class ModelProblem:
             The optimization result.
         """
         if isinstance(self.minimize_method, SacessMinimizeMethod):
+            if self.startpoints is not None:
+                raise ValueError(
+                    "SaCeSS does not support startpoints, so `x_guess` "
+                    "(e.g., from `startpoint_latest_mle=True`) cannot be "
+                    "used with `SacessMinimizeMethod`."
+                )
             return self.minimize_method(
                 self.pypesto_problem,
                 model_hash=self.model.hash,
                 **self.minimize_options,
             )
+        minimize_options = dict(self.minimize_options)
+        if self.startpoints is not None:
+            # as in `minimize`: an explicit (deprecated) `startpoint_method`
+            #  takes precedence
+            startpoint_method = minimize_options.get(
+                "startpoint_method", self.pypesto_problem.startpoint_method
+            )
+            if startpoint_method is not None:
+                startpoint_method = to_startpoint_method(startpoint_method)
+            if isinstance(startpoint_method, NoStartpoints):
+                # the optimizer doesn't use startpoints
+                pass
+            elif not _accepts_kwarg(self.minimize_method, "startpoints"):
+                warnings.warn(
+                    "`minimize_method` does not accept a `startpoints` "
+                    "keyword argument, so `x_guess` is ignored.",
+                    stacklevel=2,
+                )
+            elif not _accepts_kwarg(startpoint_method, "startpoints"):
+                warnings.warn(
+                    "The problem's `startpoint_method` does not accept a "
+                    "`startpoints` keyword argument, so `x_guess` is "
+                    "ignored.",
+                    stacklevel=2,
+                )
+            else:
+                minimize_options["startpoints"] = self.startpoints
         return self.minimize_method(
             self.pypesto_problem,
-            **self.minimize_options,
+            **minimize_options,
         )
 
     def set_result(self, result: Result):
@@ -241,3 +324,15 @@ def create_fake_pypesto_result_from_fval(
 
     result.optimize_result.append(optimizer_result)
     return result
+
+
+def _accepts_kwarg(func: Callable, name: str) -> bool:
+    """Check whether `func` accepts the keyword argument `name`."""
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        # signature unavailable; assume it does
+        return True
+    return name in params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )

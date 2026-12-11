@@ -14,6 +14,7 @@ from .base import (
     NoStartpoints,
     StartpointMethod,
     to_startpoint_method,
+    validate_startpoints,
 )
 from .latin_hypercube import LatinHypercubeStartpoints, latin_hypercube
 from .prior import PriorStartpoints

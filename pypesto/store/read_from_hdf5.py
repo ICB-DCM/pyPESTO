@@ -147,7 +147,11 @@ class ProblemHDF5Reader:
             for problem_key in f["/problem"]:
                 if problem_key == "config":
                     continue
-                setattr(problem, problem_key, f[f"/problem/{problem_key}"][:])
+                value = f[f"/problem/{problem_key}"][:]
+                if problem_key == "x_guesses_full":
+                    # avoid the deprecated public setter
+                    problem_key = "_x_guesses_full"
+                setattr(problem, problem_key, value)
             for problem_attr in f["/problem"].attrs:
                 setattr(
                     problem, problem_attr, f["/problem"].attrs[problem_attr]

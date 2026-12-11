@@ -1,9 +1,12 @@
 """Test the startpoint methods."""
 
+import warnings
+
 import numpy as np
 import pytest
 
 import pypesto
+import pypesto.optimize
 
 from ..visualize import create_problem
 
@@ -90,7 +93,10 @@ def test_resampling(check_fval: bool, check_grad: bool):
 
     # define objective and problem
     obj = pypesto.Objective(fun=fun, grad=grad)
-    problem = pypesto.Problem(objective=obj, lb=lb, ub=ub, x_guesses=x_guesses)
+    with pytest.warns(DeprecationWarning, match="x_guesses"):
+        problem = pypesto.Problem(
+            objective=obj, lb=lb, ub=ub, x_guesses=x_guesses
+        )
 
     # define startpoint method (here only considering uniform for simplicity)
     startpoint_method = pypesto.startpoint.UniformStartpoints(
@@ -100,7 +106,8 @@ def test_resampling(check_fval: bool, check_grad: bool):
     )
 
     # find startpoints
-    xs = startpoint_method(n_starts=40, problem=problem)
+    with pytest.warns(DeprecationWarning, match="x_guesses"):
+        xs = startpoint_method(n_starts=40, problem=problem)
 
     # calculate function values and gradients
     fvals = np.array([fun(x) for x in xs])
@@ -123,6 +130,143 @@ def test_resampling(check_fval: bool, check_grad: bool):
         assert not np.allclose(x_guesses, xs[:n_guesses, :])
     else:
         assert np.allclose(x_guesses, xs[:n_guesses, :])
+
+
+@pytest.mark.parametrize("n_starts,k", [(10, 3), (10, 10)])
+def test_explicit_startpoints(n_starts: int, k: int):
+    """Test that explicit `startpoints` are used, without deprecation
+    warnings, and combined correctly with sampled points."""
+    dim = 2
+    lb = -2 * np.ones(dim)
+    ub = 3 * np.ones(dim)
+
+    obj = pypesto.Objective(fun=lambda x: np.sum(x**2))
+    problem = pypesto.Problem(objective=obj, lb=lb, ub=ub)
+
+    explicit = pypesto.startpoint.uniform(n_starts=k, lb=lb, ub=ub)
+    startpoint_method = pypesto.startpoint.UniformStartpoints()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        xs = startpoint_method(
+            n_starts=n_starts, problem=problem, startpoints=explicit
+        )
+
+    assert xs.shape == (n_starts, dim)
+    assert np.allclose(explicit, xs[:k])
+
+
+def test_explicit_startpoints_not_resampled_if_complete():
+    """Explicit startpoints are returned unchanged if none are sampled,
+    even if the startpoint method checks function values."""
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: -np.sum(x)),
+        lb=-np.ones(2),
+        ub=np.ones(2),
+    )
+    # descending order of fval; would be reordered by `check_and_resample`
+    explicit = np.array([[-0.5, -0.5], [0.0, 0.0], [0.5, 0.5]])
+    xs = pypesto.startpoint.UniformStartpoints(check_fval=True)(
+        n_starts=3, problem=problem, startpoints=explicit
+    )
+    assert np.array_equal(xs, explicit)
+
+
+def test_minimize_startpoints_with_max_n_starts(monkeypatch):
+    """Startpoints are cut to the number of starts as bounded via
+    `PYPESTO_MAX_N_STARTS`."""
+    monkeypatch.setenv(pypesto.C.PYPESTO_MAX_N_STARTS, "2")
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: np.sum(x**2)),
+        lb=-np.ones(2),
+        ub=np.ones(2),
+    )
+    startpoints = np.linspace(-0.5, 0.5, 10).reshape(5, 2)
+    result = pypesto.optimize.minimize(
+        problem,
+        n_starts=5,
+        startpoints=startpoints,
+        optimizer=pypesto.optimize.ScipyOptimizer(options={"maxiter": 1}),
+        progress_bar=False,
+    )
+    assert len(result.optimize_result) == 2
+    x0s = sorted(tuple(r.x0) for r in result.optimize_result.list)
+    assert x0s == sorted(tuple(x) for x in startpoints[:2])
+
+
+@pytest.mark.parametrize(
+    "startpoints,match",
+    [
+        (np.zeros(2), "shape"),
+        (np.zeros((1, 3)), "shape"),
+        (np.zeros((3, 2)), "only 2 starts"),
+    ],
+)
+def test_explicit_startpoints_invalid(startpoints, match):
+    """Malformed explicit startpoints are rejected."""
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: np.sum(x**2)),
+        lb=-np.ones(2),
+        ub=np.ones(2),
+    )
+    with pytest.raises(ValueError, match=match):
+        pypesto.startpoint.UniformStartpoints()(
+            n_starts=2, problem=problem, startpoints=startpoints
+        )
+
+
+def test_explicit_startpoints_empty_and_out_of_bounds():
+    """Empty explicit startpoints are allowed; out-of-bounds ones warn."""
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: np.sum(x**2)),
+        lb=-np.ones(2),
+        ub=np.ones(2),
+    )
+    method = pypesto.startpoint.UniformStartpoints()
+    xs = method(n_starts=2, problem=problem, startpoints=[])
+    assert xs.shape == (2, 2)
+
+    with pytest.warns(UserWarning, match="violate the bounds"):
+        xs = method(n_starts=2, problem=problem, startpoints=[[2.0, 0.0]])
+    assert np.array_equal(xs[0], [2.0, 0.0])
+
+
+def test_minimize_custom_startpoint_method_without_startpoints_arg():
+    """`minimize` supports custom startpoint methods that predate the
+    `startpoints` argument, as long as no startpoints are passed."""
+
+    class LegacyStartpoints(pypesto.startpoint.StartpointMethod):
+        def __call__(self, n_starts, problem):
+            return np.full((n_starts, problem.dim), 0.5)
+
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: np.sum(x**2)),
+        lb=-np.ones(2),
+        ub=np.ones(2),
+        startpoint_method=LegacyStartpoints(),
+    )
+    result = pypesto.optimize.minimize(
+        problem=problem,
+        optimizer=pypesto.optimize.ScipyOptimizer(),
+        n_starts=2,
+        progress_bar=False,
+    )
+    assert all(
+        np.array_equal(r.x0, [0.5, 0.5]) for r in result.optimize_result.list
+    )
+
+
+def test_no_startpoints_rejects_explicit_startpoints():
+    """`NoStartpoints` must reject non-empty explicit `startpoints`."""
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: np.sum(x**2)),
+        lb=-np.ones(2),
+        ub=np.ones(2),
+    )
+    with pytest.raises(ValueError):
+        pypesto.startpoint.NoStartpoints()(
+            n_starts=2, problem=problem, startpoints=np.zeros((1, 2))
+        )
 
 
 def test_startpoints_from_problem():
@@ -236,8 +380,11 @@ def test_prior_startpoints_no_priors():
     # Create PriorStartpoints instance
     startpoint_method = PriorStartpoints(use_guesses=False)
 
-    # Generate startpoints
-    xs = startpoint_method(n_starts=20, problem=problem)
+    # Generate startpoints; `use_guesses=False` with no guesses set must not
+    # trigger the `Problem.x_guesses` deprecation warning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        xs = startpoint_method(n_starts=20, problem=problem)
 
     # Check shape and bounds
     assert xs.shape == (20, dim)

@@ -199,6 +199,25 @@ def test_multiple_startpoints():
     ] == x0s
 
 
+@pytest.mark.parametrize("as_list", [False, True])
+def test_emcee_multiple_startpoints(as_list):
+    """EmceeSampler initializes walkers from several start vectors (#1848)."""
+    pytest.importorskip("emcee")
+    objective = pypesto.Objective(fun=lambda x: 0.5 * float(np.sum(x**2)))
+    problem = pypesto.Problem(
+        objective=objective, lb=-5 * np.ones(2), ub=5 * np.ones(2)
+    )
+    x0 = np.random.default_rng(0).normal(scale=0.1, size=(3, 2))
+    sampler = sample.EmceeSampler(nwalkers=6)
+    sampler.initialize(problem, list(x0) if as_list else x0)
+
+    state = np.asarray(sampler.state)
+    assert state.shape == (6, 2)
+    # the given vectors are used, the remaining walkers are sampled
+    for x in x0:
+        assert any(np.array_equal(x, s) for s in state)
+
+
 def test_regularize_covariance():
     """
     Make sure that `regularize_covariance` renders symmetric matrices

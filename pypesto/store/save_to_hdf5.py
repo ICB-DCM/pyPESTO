@@ -78,8 +78,8 @@ class ProblemHDF5Writer:
                 a
                 for a in dir(problem)
                 if not a.startswith("__")
-                and not callable(getattr(problem, a))
                 and not hasattr(type(problem), a)
+                and not callable(getattr(problem, a))
             ]
 
             problem_grp = f.create_group("problem")
@@ -88,6 +88,10 @@ class ProblemHDF5Writer:
 
             for problem_attr in attrs_to_save:
                 value = getattr(problem, problem_attr)
+                # keep the file format independent of the (deprecated)
+                #  attribute becoming private
+                if problem_attr == "_x_guesses_full":
+                    problem_attr = "x_guesses_full"
                 if isinstance(value, (list, np.ndarray)):
                     value = np.asarray(value)
                     if value.size:

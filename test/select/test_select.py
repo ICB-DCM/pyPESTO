@@ -1,3 +1,4 @@
+import warnings
 from functools import partial
 from pathlib import Path
 
@@ -429,12 +430,13 @@ def test_custom_objective(petab_problem_yaml):
             model=model,
         )
 
-        pypesto_problem = pypesto.Problem(
-            objective=objective,
-            lb=petab_problem.lb,
-            ub=petab_problem.ub,
-            x_guesses=corrected_x_guesses,
-        )
+        with pytest.warns(DeprecationWarning, match="x_guesses"):
+            pypesto_problem = pypesto.Problem(
+                objective=objective,
+                lb=petab_problem.lb,
+                ub=petab_problem.ub,
+                x_guesses=corrected_x_guesses,
+            )
 
         return pypesto_problem
 
@@ -462,7 +464,8 @@ def test_custom_objective(petab_problem_yaml):
     expected_x_guess.update(parameters)
     expected_x_guess = expected_x_guess.values
 
-    test_x_guess = pypesto_problem.x_guesses[0]
+    with pytest.warns(DeprecationWarning, match="x_guesses"):
+        test_x_guess = pypesto_problem.x_guesses[0]
     # The x_guess was generated correctly from the partial dictionary, with remaining results taken from the nominal values of the PEtab parameter table.
     assert np.isclose(test_x_guess, expected_x_guess).all()
 
@@ -472,6 +475,160 @@ def test_custom_objective(petab_problem_yaml):
     # The custom objective and gradient were returned.
     assert test_fun == expected_fun
     assert np.isclose(test_grad, expected_grad).all()
+
+
+def _model_problem_with_x_names(petab_problem_yaml, x_names, **kwargs):
+    """Create a `ModelProblem` whose pyPESTO problem has the given
+    parameters, e.g., a subset in a different order than in PEtab."""
+    model = Model(
+        model_subspace_id="dummy",
+        model_subspace_indices=[],
+        model_subspace_petab_yaml=petab_problem_yaml,
+        parameters={},
+    )
+
+    def model_to_pypesto_problem(model):
+        return pypesto.Problem(
+            objective=pypesto.objective.Objective(fun=lambda x: 0.0),
+            lb=[0] * len(x_names),
+            ub=[1] * len(x_names),
+            x_names=x_names,
+        )
+
+    return model_problem.ModelProblem(
+        model=model,
+        criterion=Criterion.AIC,
+        autorun=False,
+        model_to_pypesto_problem_method=model_to_pypesto_problem,
+        x_guess={"k1": 0.5, "k2": 0.6, "k3": 0.7, "sigma_x2": 0.8},
+        **kwargs,
+    )
+
+
+def test_model_problem_x_guess_matched_by_id(petab_problem_yaml):
+    """`x_guess` is mapped to the startpoint by parameter ID, also if the
+    pyPESTO problem has a subset of parameters (as for hierarchical
+    optimization) in a different order."""
+    minimize_kwargs = {}
+
+    def minimize_method(problem, **kwargs):
+        minimize_kwargs.update(kwargs)
+
+    mp = _model_problem_with_x_names(
+        petab_problem_yaml,
+        x_names=["sigma_x2", "k3", "k1"],
+        minimize_method=minimize_method,
+    )
+    mp.minimize()
+    np.testing.assert_array_equal(
+        minimize_kwargs["startpoints"], [[0.8, 0.7, 0.5]]
+    )
+
+
+def test_model_problem_x_guess_minimize_method_without_startpoints(
+    petab_problem_yaml,
+):
+    """A `minimize_method` without a `startpoints` argument still works."""
+    calls = []
+
+    def minimize_method(problem, n_starts=1):
+        calls.append(problem)
+
+    mp = _model_problem_with_x_names(
+        petab_problem_yaml,
+        x_names=["k1"],
+        minimize_method=minimize_method,
+    )
+    with pytest.warns(UserWarning, match="`x_guess` is ignored"):
+        mp.minimize()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("via_minimize_options", [False, True])
+def test_model_problem_x_guess_no_startpoints(
+    petab_problem_yaml, via_minimize_options
+):
+    """`x_guess` is not passed on if the problem uses no startpoints."""
+    minimize_kwargs = {}
+
+    def minimize_method(problem, **kwargs):
+        minimize_kwargs.update(kwargs)
+
+    mp = _model_problem_with_x_names(
+        petab_problem_yaml,
+        x_names=["k1"],
+        minimize_method=minimize_method,
+    )
+    if via_minimize_options:
+        mp.minimize_options["startpoint_method"] = False
+    else:
+        mp.pypesto_problem.startpoint_method = False
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        mp.minimize()
+    assert "startpoints" not in minimize_kwargs
+
+
+def test_model_problem_x_guess_startpoint_method_without_startpoints(
+    petab_problem_yaml,
+):
+    """`x_guess` is ignored with a warning if the problem's startpoint
+    method doesn't accept startpoints."""
+
+    class LegacyStartpoints(pypesto.startpoint.StartpointMethod):
+        def __call__(self, n_starts, problem):
+            return np.zeros((n_starts, problem.dim))
+
+    minimize_kwargs = {}
+
+    def minimize_method(problem, **kwargs):
+        minimize_kwargs.update(kwargs)
+
+    mp = _model_problem_with_x_names(
+        petab_problem_yaml,
+        x_names=["k1"],
+        minimize_method=minimize_method,
+    )
+    mp.pypesto_problem.startpoint_method = LegacyStartpoints()
+    with pytest.warns(UserWarning, match=r"`x_guess` is\s+ignored"):
+        mp.minimize()
+    assert "startpoints" not in minimize_kwargs
+
+
+def test_model_problem_x_guess_unknown_parameter(petab_problem_yaml):
+    """A parameter without a value in `x_guess` or PEtab raises."""
+    with pytest.raises(ValueError, match="no value"):
+        _model_problem_with_x_names(petab_problem_yaml, x_names=["k1", "foo"])
+
+
+def test_model_problem_x_guess_sacess(petab_problem_yaml):
+    """SaCeSS can't use `x_guess`; this must not be silently ignored."""
+    mp = _model_problem_with_x_names(
+        petab_problem_yaml,
+        x_names=["k1", "k2", "k3", "sigma_x2"],
+        minimize_method=SacessMinimizeMethod(num_workers=2),
+    )
+    with pytest.raises(ValueError, match="SaCeSS does not support"):
+        mp.minimize()
+
+
+def test_model_to_pypesto_problem_x_guesses_deprecated(petab_problem_yaml):
+    """Passing `x_guesses` warns once, pointing at the caller."""
+    model = Model(
+        model_subspace_id="dummy",
+        model_subspace_indices=[],
+        model_subspace_petab_yaml=petab_problem_yaml,
+        parameters={},
+    )
+    with pytest.warns(DeprecationWarning, match="x_guesses") as record:
+        pypesto.select.misc.model_to_pypesto_problem(
+            model,
+            objective=pypesto.objective.Objective(fun=lambda x: 0.0),
+            x_guesses=[{"k1": 0.5}],
+        )
+    x_guesses_warnings = [w for w in record if "x_guesses" in str(w.message)]
+    assert len(x_guesses_warnings) == 1
+    assert x_guesses_warnings[0].filename == __file__
 
 
 def test_sacess_minimize_method(pypesto_select_problem, initial_models):

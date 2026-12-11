@@ -352,13 +352,11 @@ def test_hierarchical_petab_v2_optimization(petab_problem_v2, problem_v2):
     # (some nominal values are on the bounds, so clip the perturbed guesses)
     x_nominal = petab_problem_v2.get_x_nominal_dict()
     x_full = np.asarray([x_nominal[x_id] for x_id in problem_v2.x_names])
-    problem_v2.set_x_guesses(
-        np.clip(
-            np.vstack([x_full * 1.1, x_full * 0.8]),
-            problem_v2.lb_full,
-            problem_v2.ub_full,
-        )
-    )
+    startpoints = np.clip(
+        np.vstack([x_full * 1.1, x_full * 0.8]),
+        problem_v2.lb_full,
+        problem_v2.ub_full,
+    )[:, problem_v2.x_free_indices]
 
     optimizer = pypesto.optimize.ScipyOptimizer(
         method="L-BFGS-B", options={"maxiter": 10}
@@ -366,6 +364,7 @@ def test_hierarchical_petab_v2_optimization(petab_problem_v2, problem_v2):
     result = pypesto.optimize.minimize(
         problem=problem_v2,
         n_starts=2,
+        startpoints=startpoints,
         optimizer=optimizer,
         progress_bar=False,
     )
