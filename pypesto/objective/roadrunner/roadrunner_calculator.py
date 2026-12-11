@@ -76,6 +76,13 @@ LLH_TYPES = {
 class RoadRunnerCalculator:
     """Class to handle RoadRunner simulation and obtain objective value."""
 
+    def __init__(self):
+        # model initial values of the parameters set via init(), see
+        # get_init_parameter_ids; filled on the first call
+        # shortcut: computed once, so later changes to the model's initial
+        #  assignments are not picked up; recompute if that is ever needed
+        self._init_defaults: dict[str, float] | None = None
+
     def __call__(
         self,
         x_dct: dict,  # TODO: sensi_order support
@@ -122,6 +129,13 @@ class RoadRunnerCalculator:
             solver_options = SolverOptions()
         # apply solver options
         solver_options.apply_to_roadrunner(roadrunner_instance)
+        if self._init_defaults is None:
+            self._init_defaults = {
+                par_id: roadrunner_instance[f"init({par_id})"]
+                for par_id in get_init_parameter_ids(
+                    roadrunner_instance, petab_problem
+                )
+            }
         simulation_results = {}
         llh_tot = 0
         for edata, mapping_per_condition in zip(
@@ -187,69 +201,34 @@ class RoadRunnerCalculator:
         if len(timepoints) == 1:
             timepoints = [0.0] + timepoints
         observables_ids = edata.get_observable_ids()
-        # steady state stuff
-        steady_state_calculations = False
-        state_variables = roadrunner_instance.model.getFloatingSpeciesIds()
-        # some states might be hidden as parameters with rate rules
-        rate_rule_ids = roadrunner_instance.getRateRuleIds()
-        state_variables += [
-            rate_rule_id
-            for rate_rule_id in rate_rule_ids
-            if rate_rule_id not in state_variables
-        ]
-        # obs_ss = []  # TODO: add them to return values with info
-        state_ss = []
-
         # if the first and third parameter mappings are not empty, we need
         # to pre-equlibrate the model
         if (
             parameter_mapping_per_condition[0]
             and parameter_mapping_per_condition[2]
         ):
-            steady_state_calculations = True
-            roadrunner_instance.conservedMoietyAnalysis = True
-            self.fill_in_parameters(
+            _, params, states = self.get_condition_values(
                 x_dct,
                 roadrunner_instance,
                 parameter_mapping_per_condition,
                 preeq=True,
             )
-            roadrunner_instance.setSteadyStateSolver("newton")
-            # allow simulation to reach steady state
-            roadrunner_instance.getSteadyStateSolver().setValue(
-                "allow_presimulation", True
-            )
-            roadrunner_instance.getSteadyStateSolver().setValue(
-                "presimulation_maximum_steps", 1000
-            )
-            roadrunner_instance.getSteadyStateSolver().setValue(
-                "presimulation_time", 1000
-            )
-            # steady state output = observables + state variables
-            steady_state_selections = observables_ids + state_variables
-            roadrunner_instance.steadyStateSelections = steady_state_selections
-            steady_state = roadrunner_instance.getSteadyStateValuesNamedArray()
-            # we split the steady state into observables and state variables
-            # obs_ss = steady_state[:, : len(observables_ids)].flatten()
-            state_ss = steady_state[:, len(observables_ids) :].flatten()
-            # turn off conserved moiety analysis
-            roadrunner_instance.conservedMoietyAnalysis = False
-            # reset the model
+            self._start_first_period(roadrunner_instance, params, states)
+            state_ids, state_ss = simulate_to_steady_state(roadrunner_instance)
             roadrunner_instance.reset()
-        # set parameters
-        par_map = self.fill_in_parameters(
-            x_dct, roadrunner_instance, parameter_mapping_per_condition
-        )
-        # if steady state calculations are required, set state variables
-        if steady_state_calculations:
-            roadrunner_instance.setValues(state_variables, state_ss)
-            # fill in overriden species
-            self.fill_in_parameters(
-                x_dct,
-                roadrunner_instance,
-                parameter_mapping_per_condition,
-                filling_mode="only_species",
+            par_map, params, states = self.get_condition_values(
+                x_dct, roadrunner_instance, parameter_mapping_per_condition
             )
+            # no reset(): initial assignments keep their pre-equilibration
+            # values, states continue from the steady state
+            roadrunner_instance.setValues(params)
+            roadrunner_instance.setValues(state_ids, state_ss)
+            roadrunner_instance.setValues(states)
+        else:
+            par_map, params, states = self.get_condition_values(
+                x_dct, roadrunner_instance, parameter_mapping_per_condition
+            )
+            self._start_first_period(roadrunner_instance, params, states)
 
         sim_res = roadrunner_instance.simulate(
             times=timepoints, selections=[TIME] + observables_ids
@@ -262,15 +241,14 @@ class RoadRunnerCalculator:
 
         return sim_res, llhs
 
-    def fill_in_parameters(
+    def get_condition_values(
         self,
         problem_parameters: dict,
         roadrunner_instance: roadrunner.RoadRunner | None = None,
         parameter_mapping: ParMappingDictQuadruple | None = None,
         preeq: bool = False,
-        filling_mode: str | None = None,
-    ) -> dict:
-        """Fill in parameters into the roadrunner instance.
+    ) -> tuple[dict, dict, dict]:
+        """Get the values of a condition, to be set on the roadrunner instance.
 
         Parameters
         ----------
@@ -287,25 +265,17 @@ class RoadRunnerCalculator:
             for the simulation, the third and fourth dict contain the scaling
             factors for the pre-equilibration and simulation, respectively.
         preeq:
-            Whether to fill in parameters for pre-equilibration.
-        filling_mode:
-            Which parameters to fill in. If None or "all",
-            all parameters are filled in.
-            Other options are "only_parameters" and "only_species".
+            Whether to get the values for pre-equilibration.
 
         Returns
         -------
-        dict:
-            Mapping of parameter IDs to values.
+        Tuple of
+        * all values, as mapping of model entity IDs to values,
+        * the values of parameters,
+        * the values of states (species and rate rule targets) to set. A NaN
+          in the condition table means the state keeps its value from
+          pre-equilibration, so it is left out.
         """
-        if filling_mode is None:
-            filling_mode = "all"
-        # check for valid filling modes
-        if filling_mode not in ["all", "only_parameters", "only_species"]:
-            raise ValueError(
-                "Invalid filling mode. Choose from 'all', "
-                "'only_parameters', 'only_species'."
-            )
         mapping = parameter_mapping[1]  # default: simulation condition mapping
         scaling = parameter_mapping[3]  # default: simulation condition scaling
         if preeq:
@@ -348,26 +318,130 @@ class RoadRunnerCalculator:
         # we assume the parameters to be given in the scale defined in the
         # petab problem. Thus, they need to be unscaled.
         mapping_values = unscale_parameters(mapping_values, scaling)
-        # seperate the parameters into ones that overwrite species and others
-        mapping_params = {}
-        mapping_species = {}
+        state_ids = set(
+            roadrunner_instance.model.getFloatingSpeciesIds()
+        ) | set(roadrunner_instance.getRateRuleIds())
+        params = {}
+        states = {}
         for key, value in mapping_values.items():
-            if key in roadrunner_instance.model.getFloatingSpeciesIds():
-                # values that originally were NaN are not set
-                if isinstance(mapping[key], str) or not np.isnan(mapping[key]):
-                    mapping_species[key] = float(value)
-            else:
-                mapping_params[key] = value
+            if key not in state_ids:
+                params[key] = value
+            elif isinstance(mapping[key], str) or not np.isnan(mapping[key]):
+                states[key] = float(value)
+        return mapping_values, params, states
 
-        if filling_mode == "only_parameters" or filling_mode == "all":
-            # set parameters.
-            roadrunner_instance.setValues(mapping_params)
-            # reset is necessary to apply the changes to initial assignments
-            roadrunner_instance.reset()
-        if filling_mode == "only_species" or filling_mode == "all":
-            # set species
-            roadrunner_instance.setValues(mapping_species)
-        return mapping_values
+    def _start_first_period(
+        self,
+        roadrunner_instance: roadrunner.RoadRunner,
+        params: dict,
+        states: dict,
+    ) -> None:
+        """Set the values of the first period and initialize the model.
+
+        Initial assignments are evaluated once, here, with these values.
+        ``reset()`` evaluates them from initial values (``init()``), so the
+        parameters they depend on are set as initial values. Setting
+        ``init()`` is slow, so only changed values are written.
+        """
+        values = params | states
+        init_values = {
+            f"init({par_id})": values.get(par_id, default)
+            # empty if simulate_per_condition is called without __call__
+            for par_id, default in (self._init_defaults or {}).items()
+        }
+        # setting init() restores all other parameters to their initial
+        # values, so init() values go first
+        roadrunner_instance.setValues(
+            {
+                key: value
+                for key, value in init_values.items()
+                if roadrunner_instance[key] != value
+            }
+        )
+        roadrunner_instance.setValues(params)
+        roadrunner_instance.reset()
+        roadrunner_instance.setValues(states)
+
+
+def simulate_to_steady_state(
+    roadrunner_instance: roadrunner.RoadRunner,
+) -> tuple[list[str], list[float]]:
+    """Simulate from the current state until it no longer changes.
+
+    RoadRunner's steady state solver starts from the initial values instead,
+    which loses the values set for pre-equilibration.
+
+    Returns
+    -------
+    The IDs of the states and their steady state values.
+    """
+    # only cvode has tolerances, the others get cvode's defaults
+    integrator = roadrunner_instance.integrator
+    atol = getattr(integrator, "absolute_tolerance", 1e-12)
+    rtol = getattr(integrator, "relative_tolerance", 1e-6)
+    t_start = 0.0
+    # long horizons are cheap: cvode takes large steps near a steady state
+    for t_end in (10.0**exponent for exponent in range(3, 11)):
+        roadrunner_instance.simulate(t_start, t_end, 2)
+        t_start = t_end
+        rates = roadrunner_instance.getRatesOfChangeNamedArray()
+        state_ids = [name.rstrip("'") for name in rates.colnames]
+        state_values = [roadrunner_instance[name] for name in state_ids]
+        if np.all(np.abs(rates[0]) <= atol + rtol * np.abs(state_values)):
+            return state_ids, state_values
+    raise RuntimeError(
+        f"Pre-equilibration did not reach a steady state until t={t_end}."
+    )
+
+
+def get_init_parameter_ids(
+    roadrunner_instance: roadrunner.RoadRunner, petab_problem: petab.Problem
+) -> set[str]:
+    """Get the parameters that must be set as initial values (``init()``).
+
+    These are rate rule targets, which ``reset()`` restores to their initial
+    value, and parameters used in initial assignments to parameters, which
+    ``reset()`` evaluates from initial values only. Parameters that are
+    computed by an initial assignment or an assignment rule are left out:
+    setting their initial value would replace that formula.
+    """
+
+    def _names(node):
+        if node.isName():
+            yield node.getName()
+        for i in range(node.getNumChildren()):
+            yield from _names(node.getChild(i))
+
+    global_parameter_ids = set(
+        roadrunner_instance.model.getGlobalParameterIds()
+    )
+    # initial assignments removed from the roadrunner model do not count
+    parameter_ia_targets = global_parameter_ids & set(
+        roadrunner_instance.getInitialAssignmentIds()
+    )
+    sbml_model = petab_problem.model.sbml_model
+    # follow assignment rules, which are also evaluated from initial values
+    to_visit = [
+        name
+        for ia in sbml_model.getListOfInitialAssignments()
+        if ia.getSymbol() in parameter_ia_targets
+        for name in _names(ia.getMath())
+    ]
+    ids = set(roadrunner_instance.getRateRuleIds())
+    while to_visit:
+        name = to_visit.pop()
+        if name in ids:
+            continue
+        ids.add(name)
+        rule = sbml_model.getAssignmentRuleByVariable(name)
+        if rule is not None:
+            to_visit.extend(_names(rule.getMath()))
+    return {
+        par_id
+        for par_id in ids & global_parameter_ids
+        if par_id not in parameter_ia_targets
+        and sbml_model.getAssignmentRuleByVariable(par_id) is None
+    }
 
 
 def calculate_llh(
