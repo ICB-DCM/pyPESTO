@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import h5py
 import numpy as np
 import pytest
 import scipy.optimize as so
@@ -12,6 +13,7 @@ import pypesto
 import pypesto.optimize as optimize
 import pypesto.profile as profile
 import pypesto.sample as sample
+import pypesto.store.auto as auto
 from pypesto.C import (
     EXITFLAG,
     FVAL,
@@ -25,7 +27,11 @@ from pypesto.C import (
     N_HESS,
     N_RES,
     N_SRES,
+    OPTIMIZATION,
+    PROBLEM,
+    PROFILING,
     RES,
+    SAMPLING,
     SRES,
     X0,
     X,
@@ -683,3 +689,132 @@ def test_with_history_lazy(hdf5_file, optimized_result_with_history):
             result_with_history.optimize_result[i]["fval"]
             == result_without_history.optimize_result[i]["fval"]
         )
+
+
+SECTIONS = {PROBLEM, OPTIMIZATION, PROFILING, SAMPLING}
+
+
+def _rosen_problem(calls=None):
+    def fun(x):
+        if calls is not None:
+            calls.append(1)
+        return so.rosen(x)
+
+    objective = pypesto.Objective(fun=fun, grad=so.rosen_der)
+    return pypesto.Problem(objective=objective, lb=-np.ones(2), ub=np.ones(2))
+
+
+def _run(store_type, problem, result=None, **kwargs):
+    if store_type == "optimize":
+        return optimize.minimize(
+            problem, n_starts=1, progress_bar=False, result=result, **kwargs
+        )
+    if store_type == "profile":
+        return profile.parameter_profile(
+            problem,
+            result=result,
+            optimizer=optimize.ScipyOptimizer(),
+            profile_index=[0],
+            progress_bar=False,
+            **kwargs,
+        )
+    sampler = sample.AdaptiveMetropolisSampler(
+        options={"show_progress": False}
+    )
+    return sample.sample(problem, 10, sampler=sampler, result=result, **kwargs)
+
+
+def _keys(filename):
+    with h5py.File(filename, "r") as f:
+        return set(f.keys())
+
+
+def _seed(filename, *sections):
+    with h5py.File(filename, "a") as f:
+        for section in sections:
+            f.create_group(section).attrs["marker"] = 1
+
+
+def test_sections_one_after_another(hdf5_file):
+    problem = _rosen_problem()
+    result = None
+    for store_type in ("optimize", "profile", "sample"):
+        result = _run(store_type, problem, result, filename=hdf5_file)
+    assert _keys(hdf5_file) == SECTIONS
+
+
+def test_empty_existing_file(tmp_path):
+    """`NamedTemporaryFile(delete=False)` leaves an empty file: usable target."""
+    fn = tmp_path / "empty.hdf5"
+    fn.touch()
+    _run("optimize", _rosen_problem(), filename=str(fn))
+    assert _keys(fn) == {PROBLEM, OPTIMIZATION}
+
+
+@pytest.mark.parametrize("store_type", ["optimize", "profile", "sample"])
+def test_existing_section_raises_before_run(hdf5_file, store_type):
+    calls = []
+    _seed(hdf5_file, *SECTIONS)
+    with pytest.raises(RuntimeError, match="already contains"):
+        _run(store_type, _rosen_problem(calls), filename=hdf5_file)
+    assert calls == []
+
+
+def test_write_result_sections_and_existing_section(hdf5_file):
+    result = _run("optimize", _rosen_problem())
+    for store_type in ("optimize", "profile"):
+        write_result(result, hdf5_file, **{store_type: True})
+    assert _keys(hdf5_file) == {PROBLEM, OPTIMIZATION, PROFILING}
+    # a failing call leaves the file untouched
+    with pytest.raises(RuntimeError, match=PROFILING):
+        write_result(result, hdf5_file, profile=True, sample=True)
+    assert _keys(hdf5_file) == {PROBLEM, OPTIMIZATION, PROFILING}
+
+
+@pytest.mark.parametrize("use_autosave", [False, True])
+def test_overwrite_replaces_only_its_section(hdf5_file, use_autosave):
+    problem = _rosen_problem()
+    result = _run("optimize", problem)
+    _seed(hdf5_file, *SECTIONS)
+    if use_autosave:
+        _run("optimize", problem, result, filename=hdf5_file, overwrite=True)
+    else:
+        write_result(result, hdf5_file, optimize=True, overwrite=True)
+    with h5py.File(hdf5_file, "r") as f:
+        assert "marker" not in f[OPTIMIZATION].attrs
+        assert all(
+            "marker" in f[key].attrs for key in SECTIONS - {OPTIMIZATION}
+        )
+
+
+def test_failure_after_run_falls_back(tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(tmp_path)
+    real_write = auto.write_result
+    targets = []
+
+    def flaky_write(result, filename, **kwargs):
+        targets.append(filename)
+        if len(targets) == 1:
+            raise OSError("disk full")
+        return real_write(result=result, filename=filename, **kwargs)
+
+    monkeypatch.setattr(auto, "write_result", flaky_write)
+    result = _run(
+        "optimize", _rosen_problem(), filename=str(tmp_path / "f.h5")
+    )
+    assert result is not None
+    assert "disk full" in caplog.text
+    assert not (tmp_path / "f.h5").exists()
+    assert (tmp_path / targets[1]).exists()
+
+
+def test_fallback_failure_still_returns_result(tmp_path, monkeypatch, caplog):
+    def failing_write(**kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(auto, "write_result", failing_write)
+    result = _run(
+        "optimize", _rosen_problem(), filename=str(tmp_path / "f.h5")
+    )
+    assert len(result.optimize_result) == 1
+    assert "only kept in memory" in caplog.text
