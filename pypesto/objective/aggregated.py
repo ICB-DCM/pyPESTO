@@ -77,12 +77,12 @@ class AggregatedObjective(ObjectiveBase):
         """Create copy of objective."""
         other = type(self)(
             objectives=[deepcopy(objective) for objective in self._objectives],
-            x_names=deepcopy(self.x_names),
+            x_names=deepcopy(self._x_names),
             x_indices=deepcopy(self._x_indices),
         )
         for key in set(self.__dict__.keys()) - {
             "_objectives",
-            "x_names",
+            "_x_names",
             "_x_indices",
         }:
             other.__dict__[key] = deepcopy(self.__dict__[key])
