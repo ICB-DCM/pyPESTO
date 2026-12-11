@@ -32,6 +32,7 @@ from ...history import (
     HistoryTypeError,
     MemoryHistory,
 )
+from ...history.util import fill_id_template
 from ..base import ObjectiveBase
 from .amici_calculator import AmiciCalculator
 from .amici_util import (
@@ -268,7 +269,7 @@ class AmiciObjective(ObjectiveBase):
                 return CountHistory(options=options)
 
         # replace id template in storage file
-        storage_file = options.storage_file.replace("{id}", id)
+        storage_file = fill_id_template(options.storage_file, id)
 
         # evaluate type
         suffix = Path(storage_file).suffix[1:]
