@@ -61,7 +61,7 @@ def variational_fit(
         Name of the hdf5 file, where the result will be saved. Default is
         None, which deactivates automatic saving. If set to
         "Auto" it will automatically generate a file named
-        `year_month_day_profiling_result.hdf5`.
+        `YYYY_MM_DD_HH_MM_SS_sample_result_<random>.h5`.
         Optionally a method, see docs for `pypesto.store.auto.autosave`.
     overwrite:
         Whether to overwrite `result/sampling` in the autosave file

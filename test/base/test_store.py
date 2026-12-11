@@ -1,6 +1,8 @@
 """Test the `pypesto.store` module."""
 
+import datetime
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -818,3 +820,47 @@ def test_fallback_failure_still_returns_result(tmp_path, monkeypatch, caplog):
     )
     assert len(result.optimize_result) == 1
     assert "only kept in memory" in caplog.text
+
+
+def test_default_filename_format(monkeypatch):
+    class FixedDatetime(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 1, 31, 12, 34, 56)
+
+    monkeypatch.setattr(auto.datetime, "datetime", FixedDatetime)
+    assert re.fullmatch(
+        r"2026_01_31_12_34_56_optimize_result_[0-9a-f]{16}\.h5",
+        auto.default_filename(store_type="optimize"),
+    )
+
+
+@pytest.mark.parametrize("history_file", ["h_{id}.csv", "h_{id}.h5"])
+def test_auto_with_non_single_hdf5_history(
+    tmp_path, monkeypatch, history_file
+):
+    monkeypatch.chdir(tmp_path)
+    _run(
+        "optimize",
+        _rosen_problem(),
+        filename="Auto",
+        history_options=pypesto.HistoryOptions(
+            storage_file=str(tmp_path / history_file)
+        ),
+    )
+    saved = list(tmp_path.glob("*_optimize_result_*.h5"))
+    assert len(saved) == 1
+    assert OPTIMIZATION in _keys(saved[0])
+
+
+def test_auto_checks_history_file_before_run(hdf5_file):
+    calls = []
+    _seed(hdf5_file, OPTIMIZATION)
+    with pytest.raises(RuntimeError, match="already contains"):
+        _run(
+            "optimize",
+            _rosen_problem(calls),
+            filename="Auto",
+            history_options=pypesto.HistoryOptions(storage_file=hdf5_file),
+        )
+    assert calls == []

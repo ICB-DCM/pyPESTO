@@ -76,7 +76,7 @@ def parameter_profile(
         Name of the hdf5 file, where the result will be saved. Default is
         None, which deactivates automatic saving. If set to
         ``Auto`` it will automatically generate a file named
-        ``year_month_day_profiling_result.hdf5``.
+        ``YYYY_MM_DD_HH_MM_SS_profile_result_<random>.h5``.
         Optionally a method, see docs for :func:`pypesto.store.auto.autosave`.
     overwrite:
         Whether to overwrite `result/profiling` in the autosave file
