@@ -52,8 +52,15 @@ class ProfileOptions(dict):
         Number of profile points used for regression in regression based
         adaptive profile points proposal.
     reg_order:
-        Maximum degree of regression polynomial used in regression based
-        adaptive profile points proposal.
+        Maximum polynomial degree for regression-based extrapolation.
+        Higher values may cause extrapolation instability.
+    correlation_threshold:
+        Absolute correlation coefficient with the profiled parameter, over
+        the last `reg_points` profile points, that a parameter must exceed to
+        be extrapolated in regression-based methods. Parameters that do not
+        exceed it are kept at their current values. With only a few profile
+        points the correlation is a noisy estimate, so the filter becomes
+        effective as the profile grows.
     adaptive_target_scaling_factor:
         The scaling factor of the next_obj_target in next guess generation.
         Larger values result in larger next_guess step size (must be > 1).
@@ -90,7 +97,8 @@ class ProfileOptions(dict):
         delta_ratio_max: float = 0.1,
         ratio_min: float = 0.145,
         reg_points: int = 10,
-        reg_order: int = 4,
+        reg_order: int = 1,
+        correlation_threshold: float = 0.7,
         adaptive_target_scaling_factor: float = 1.5,
         whole_path: bool = False,
         profile_n_starts: int = 4,
@@ -140,6 +148,7 @@ class ProfileOptions(dict):
         self.delta_ratio_max = delta_ratio_max
         self.reg_points = reg_points
         self.reg_order = reg_order
+        self.correlation_threshold = correlation_threshold
         self.adaptive_target_scaling_factor = adaptive_target_scaling_factor
         self.whole_path = whole_path
         self.profile_n_starts = profile_n_starts
@@ -224,6 +233,8 @@ class ProfileOptions(dict):
 
         if self.adaptive_target_scaling_factor < 1:
             raise ValueError("adaptive_target_scaling_factor must be > 1.")
+        if self.correlation_threshold < 0 or self.correlation_threshold > 1:
+            raise ValueError("correlation_threshold must be in [0, 1].")
         if self.profile_n_starts < 1:
             raise ValueError("profile_n_starts must be >= 1.")
         if self.profile_sampling_sigma <= 0:
