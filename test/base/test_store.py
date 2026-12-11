@@ -54,6 +54,7 @@ from pypesto.store import (
     read_result,
     write_result,
 )
+from pypesto.store.hdf5 import read_group, write_group
 
 from ..visualize import (
     create_optimization_result,
@@ -957,3 +958,31 @@ def test_optimization_result_from_v08_history(v08_files, name):
         np.testing.assert_allclose(
             read["fval"], min(expected[read["id"]]["fval_trace"])
         )
+
+
+def test_codec_round_trip(tmp_path):
+    """Arrays become datasets, scalars attributes, ``None`` is skipped."""
+    values = {
+        "floats": np.array([[1.5, 2.5], [3.5, 4.5]]),
+        "ints": np.array([1, 2, 3]),
+        "strings": np.array(["a", "bc"]),
+        "scalar": 3.5,
+        "count": 4,
+        "text": "hello",
+        "missing": None,
+    }
+    with h5py.File(tmp_path / "codec.h5", "w") as f:
+        write_group(f, values)
+        assert set(f) == {"floats", "ints", "strings"}
+        assert set(f.attrs) == {"scalar", "count", "text"}
+        decoded = read_group(f)
+
+    assert set(decoded) == set(values) - {"missing"}
+    for key in ("floats", "ints"):
+        np.testing.assert_array_equal(decoded[key], values[key])
+    assert [s.decode() for s in decoded["strings"]] == ["a", "bc"]
+    assert (decoded["scalar"], decoded["count"], decoded["text"]) == (
+        3.5,
+        4,
+        "hello",
+    )
