@@ -13,7 +13,12 @@ import numpy as np
 from .. import OptimizeResult, OptimizerResult
 from ..C import OPTIMIZATION, PROBLEM, PROFILING, SAMPLING
 from ..result import Result, SampleResult
-from .hdf5 import write_array, write_float_array, write_group
+from .hdf5 import (
+    warn_deprecated_class,
+    write_array,
+    write_float_array,
+    write_group,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +157,8 @@ def _has_sample(result: Result) -> bool:
 
 class ProblemHDF5Writer:
     """
+    Deprecated, use :func:`pypesto.store.write_result` instead. Unlike this class, it keeps an existing problem.
+
     Writer of the HDF5 problem files.
 
     Attributes
@@ -169,6 +176,7 @@ class ProblemHDF5Writer:
         storage_filename:
             HDF5 problem file name
         """
+        warn_deprecated_class(self, "write_result")
         self.storage_filename = str(storage_filename)
 
     def write(self, problem, overwrite: bool = False):
@@ -185,6 +193,8 @@ class ProblemHDF5Writer:
 
 class OptimizationResultHDF5Writer:
     """
+    Deprecated, use :func:`pypesto.store.write_result` instead.
+
     Writer of the HDF5 result files.
 
     Attributes
@@ -202,6 +212,7 @@ class OptimizationResultHDF5Writer:
         storage_filename:
             HDF5 result file name
         """
+        warn_deprecated_class(self, "write_result")
         self.storage_filename = str(storage_filename)
 
     def write(
@@ -241,23 +252,17 @@ class OptimizationResultHDF5Writer:
     def write_optimizer_result(
         self, result: OptimizerResult, overwrite: bool = False
     ):
-        """Write HDF5 result file from pyPESTO result object.
+        """Write a single optimizer result.
 
-        Parameters
-        ----------
-        result: Result to be saved.
-        overwrite: Boolean, whether already existing results with the same ID
-            should be overwritten.s
+        Deprecated, use :func:`pypesto.store.write_optimizer_result` instead.
         """
-        Path(self.storage_filename).parent.mkdir(parents=True, exist_ok=True)
-
-        with h5py.File(self.storage_filename, "a") as f:
-            results_grp = f.require_group(f"{OPTIMIZATION}/results")
-            _write_optimizer_result(results_grp, result, overwrite)
+        write_optimizer_result(result, self.storage_filename, overwrite)
 
 
 class SamplingResultHDF5Writer:
     """
+    Deprecated, use :func:`pypesto.store.write_result` instead.
+
     Writer of the HDF5 sampling files.
 
     Attributes
@@ -275,6 +280,7 @@ class SamplingResultHDF5Writer:
         storage_filename:
             HDF5 result file name
         """
+        warn_deprecated_class(self, "write_result")
         self.storage_filename = str(storage_filename)
 
     def write(self, result: Result, overwrite: bool = False):
@@ -295,6 +301,8 @@ class SamplingResultHDF5Writer:
 
 class ProfileResultHDF5Writer:
     """
+    Deprecated, use :func:`pypesto.store.write_result` instead.
+
     Writer of the HDF5 result files.
 
     Attributes
@@ -312,6 +320,7 @@ class ProfileResultHDF5Writer:
         storage_filename:
             HDF5 result file name
         """
+        warn_deprecated_class(self, "write_result")
         self.storage_filename = str(storage_filename)
 
     def write(self, result: Result, overwrite: bool = False):
@@ -325,6 +334,32 @@ class ProfileResultHDF5Writer:
         with h5py.File(self.storage_filename, "a") as f:
             _write_profiling(f, result.profile_result.list, overwrite)
             f.flush()
+
+
+def write_optimizer_result(
+    result: OptimizerResult,
+    filename: str | Path,
+    overwrite: bool = False,
+):
+    """
+    Write a single optimizer result to an HDF5 file.
+
+    Can be called repeatedly to save a sequence of results incrementally.
+
+    Parameters
+    ----------
+    result:
+        The :class:`pypesto.OptimizerResult` to be saved.
+    filename:
+        The HDF5 filename.
+    overwrite:
+        Whether an existing result with the same ID is overwritten.
+    """
+    Path(filename).parent.mkdir(parents=True, exist_ok=True)
+
+    with h5py.File(filename, "a") as f:
+        results_grp = f.require_group(f"{OPTIMIZATION}/results")
+        _write_optimizer_result(results_grp, result, overwrite)
 
 
 def write_result(
@@ -363,6 +398,11 @@ def write_result(
         optimize = True
         profile = True
         sample = True
+
+    if problem and result.problem is None:
+        raise ValueError(
+            "result.problem is None; pass problem=False to save without it."
+        )
 
     # check first, so a failing call leaves the file untouched
     check_sections(
