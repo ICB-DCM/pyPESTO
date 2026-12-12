@@ -204,6 +204,17 @@ def test_x_indices():
             ):
                 assert np.allclose(actual, expected, rtol=RTOL, atol=ATOL)
 
+    # copy after fixing a parameter: `x_indices` refer to all parameters
+    aggregated.update_from_problem(
+        dim_full=3,
+        x_free_indices=[1, 2],
+        x_fixed_indices=[0],
+        x_fixed_vals=[1.0],
+    )
+    copied = deepcopy(aggregated)
+    assert copied.x_names == aggregated.x_names == ["x1", "x2"]
+    assert np.isclose(copied(x[1:]), aggregated(x[1:]))
+
     # invalid `x_indices`
     objectives = [_squared_linear_residual([1, -1], x_names=["x0", "x1"])]
     for kwargs, match in (
