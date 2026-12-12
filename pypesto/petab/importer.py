@@ -39,6 +39,7 @@ from ..hierarchical.aggregated import AggregatedInnerCalculators
 from ..hierarchical.inner_calculator_collector import InnerCalculatorCollector
 from ..objective import AggregatedObjective, AmiciObjective, ObjectiveBase
 from ..objective.priors import NegLogParameterPriors, get_parameter_prior_dict
+from ..objective.sbmlsim import SbmlsimInnerCalculator
 from ..predict import AmiciPredictor
 from ..problem import HierarchicalProblem, Problem
 from ..result import PredictionResult
@@ -113,7 +114,10 @@ class PetabImporter:
             optimization (non-empty `parameterType` column in the PEtab
             parameter table). Required for ordinal, censored and semiquantitative data.
             For PEtab v2 problems, only relative data (scaling/offset/sigma
-            parameters) are supported so far.
+            parameters) are supported so far. With the 'sbmlsim' simulator
+            type, sbmlsim-core solves the inner parameters of relative data
+            for PEtab v1 and v2; other data types are not supported, and
+            ``inner_options`` are not used.
         inner_options:
             Options for the inner problems and solvers.
             If not provided, default options will be used.
@@ -422,14 +426,10 @@ class PetabImporter:
 
         """
         if simulator_type == SBMLSIM:
-            if self._hierarchical:
-                raise NotImplementedError(
-                    "Hierarchical optimization is not supported with the "
-                    "'sbmlsim' simulator type."
-                )
             return SbmlsimObjectiveCreator(
                 petab_problem=self.petab_problem,
                 parameter_scales=self.parameter_scales,
+                hierarchical=self._hierarchical,
             )
 
         if isinstance(self.petab_problem, v2.Problem):
@@ -537,7 +537,9 @@ class PetabImporter:
         if self._hierarchical:
             if not isinstance(
                 objective.calculator,
-                InnerCalculatorCollector | AggregatedInnerCalculators,
+                InnerCalculatorCollector
+                | AggregatedInnerCalculators
+                | SbmlsimInnerCalculator,
             ):
                 raise AssertionError(
                     f"If hierarchical optimization is enabled, the `calculator` attribute of the `objective` has to be {InnerCalculatorCollector} and not {objective.calculator}."

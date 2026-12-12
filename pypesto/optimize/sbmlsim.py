@@ -15,34 +15,44 @@ from .options import OptimizeOptions
 if TYPE_CHECKING:
     from ..objective.sbmlsim import SbmlsimObjective
 
-#: The statuses of the optimizers of sbmlsim-core by the exit flag they
-#: are: the convergence of the least squares optimizers as the exit flags of
-#: :func:`scipy.optimize.least_squares` (at the gradient, the cost, the step,
-#: or the cost and the step), the convergence of the others ``1``, and a run
-#: which reached a limit ``0``. Any other status, a failure of the
-#: optimizer, is ``-1``.
-EXITFLAGS = {
-    "SolverConverged": 1,
+#: The exit flags of :func:`scipy.optimize.least_squares` of a
+#: convergence at the cost (``2``), the step (``3``) or both (``4``). Every
+#: other convergence, a status of ``sbmlsim_core.FIT_CONVERGED``, is ``1``.
+CONVERGENCE_EXITFLAGS = {
     "RelativeCostTolerance": 2,
-    "RelativeParamTolerance": 3,
-    "RelativeCostAndParamTolerance": 4,
-    "PopulationConverged": 1,
-    "GradientTolerance": 1,
-    "RelativeGradientTolerance": 1,
-    "ProjectedGradientTolerance": 1,
-    "ParamTolerance": 3,
     "CostTolerance": 2,
-    "SimplexTolerance": 1,
-    "CmaEsTolerance": 1,
-    "RhoTolerance": 1,
-    "MeshTolerance": 1,
-    "MaxIter": 0,
-    "MaxEvaluations": 0,
-    "MaxCostEvals": 0,
-    "MaxGradientEvals": 0,
-    "MaxTime": 0,
-    "UserRequested": 0,
+    "RelativeParamTolerance": 3,
+    "ParamTolerance": 3,
+    "RelativeCostAndParamTolerance": 4,
 }
+
+#: The statuses of a run which reached a limit of its iterations, its
+#: evaluations or its time, or was stopped, the exit flag ``0``.
+LIMITS = ("MaxIter", "MaxEvaluations", "MaxTime", "UserRequested")
+
+
+def exitflag(status: str) -> int:
+    """Get the exit flag of a status of an optimizer of sbmlsim-core.
+
+    A convergence, a status of ``sbmlsim_core.FIT_CONVERGED``, is ``1``, or
+    the exit flag of :func:`scipy.optimize.least_squares` of
+    :data:`CONVERGENCE_EXITFLAGS`. A run which reached a limit
+    (:data:`LIMITS`) is ``0``, any other status, a failure of the
+    optimizer, ``-1``.
+
+    Parameters
+    ----------
+    status:
+        The status of a run of an optimizer of sbmlsim-core.
+    """
+    import sbmlsim_core
+
+    if status in sbmlsim_core.FIT_CONVERGED:
+        return CONVERGENCE_EXITFLAGS.get(status, 1)
+    if status in LIMITS:
+        return 0
+    return -1
+
 
 #: The floor of the tolerances of the optimizer, the ``ftol``, ``xtol`` and
 #: ``gtol`` of :func:`scipy.optimize.least_squares`.
@@ -112,9 +122,17 @@ class SbmlsimOptimizer(Optimizer):
     * global, whose population is evaluated in one batch of simulations:
 
       * ``'differential_evolution'``: the differential evolution of
-        :func:`scipy.optimize.differential_evolution`, polished with the
-        trust region (``seed``, ``population``, ``f``, ``dither``, ``cr``,
-        ``tol``, ``atol``, ``polish``),
+        :func:`scipy.optimize.differential_evolution` (``best1bin``,
+        ``updating='deferred'``), with scipy's defaults of its options:
+        ``seed`` (0), ``population``, the members
+        (``max(5, 15 * parameters)``), ``f``, a fixed factor of the
+        mutation, or ``dither``, the range of the factor drawn per
+        generation (``[0.5, 1]``), ``cr``, the crossover (0.7), ``tol`` and
+        ``atol``: the population converges where the standard deviation of
+        its costs is within ``atol + tol * |mean|`` (0.01 and 0), and
+        ``polish``: polish the best member with the trust region (true).
+        ``max_iterations`` limits its generations, the other settings the
+        polish,
       * ``'cma_es'``: CMA-ES for a box from the start point (``seed``,
         ``sigma``, ``population``, ``distribution_tolerance``),
       * ``'particle_swarm'``: a particle swarm in the bounds (``seed``,
@@ -153,6 +171,13 @@ class SbmlsimOptimizer(Optimizer):
     fix parameters in the parameter table instead. The history of a start
     has the function value and the gradient of its optimum only.
 
+    The problem of a hierarchical objective
+    (:class:`pypesto.problem.HierarchicalProblem`, from
+    :class:`pypesto.petab.PetabImporter` with ``hierarchical=True``) is
+    optimized in its outer parameters, with the inner parameters solved in
+    closed form at every evaluation; the result of a start holds the inner
+    parameters at its optimum (``inner_parameters``).
+
     Parameters
     ----------
     method:
@@ -173,6 +198,11 @@ class SbmlsimOptimizer(Optimizer):
         * ``gradient_tolerance``, ``step_tolerance``, ``cost_tolerance``:
           scipy's ``gtol``, ``xtol`` and ``ftol``,
         * ``loss`` and ``f_scale``: the robust loss of the trust region,
+        * ``hessian``: the model of the Hessian of the trust region and of
+          the polish of an evolution, ``'gauss_newton'`` (``J^T J``, the
+          default) or ``'bfgs'``, a BFGS approximation from the gradients
+          ``J^T r`` (the default of a hierarchical problem, whose profiled
+          residuals have a Gauss-Newton matrix far from the Hessian),
         * ``x_scale``: the scale of the parameters, a number, one per
           parameter, or ``'jac'``,
         * ``diff_step``: the relative step of a difference quotient.
@@ -388,56 +418,10 @@ class SbmlsimOptimizer(Optimizer):
             x=x,
             fval=fval,
             grad=grad,
-            exitflag=EXITFLAGS.get(run["status"], -1),
+            exitflag=exitflag(run["status"]),
             message=message,
             optimizer=str(self),
         )
-
-
-class SbmlsimDifferentialEvolutionOptimizer(SbmlsimOptimizer):
-    """The differential evolution of sbmlsim-core.
-
-    :class:`SbmlsimOptimizer` with the method ``'differential_evolution'``:
-    the differential evolution of
-    :func:`scipy.optimize.differential_evolution` (``best1bin``,
-    ``updating='deferred'``) in Rust, a global search which needs no
-    derivatives: every generation of its population is one batch of
-    simulations of sbmlsim-core, in parallel on the threads of the
-    objective. The best member is polished with the trust region by default.
-    The population is drawn in the bounds of the problem, so the start
-    points are not used; the start ``k`` of a multi-start optimization draws
-    from a seed derived from ``seed`` and ``k``, so every start searches
-    with another population.
-
-    Parameters
-    ----------
-    options:
-        The settings of the evolution, scipy's defaults where not given:
-
-        * ``seed``: the seed of the draws (default 0),
-        * ``population``: the members (``max(5, 15 * parameters)``),
-        * ``f``: a fixed factor of the mutation, or ``dither``: the range
-          of the factor drawn per generation (``[0.5, 1]``),
-        * ``cr``: the crossover (0.7),
-        * ``tol`` and ``atol``: the population converges where the
-          standard deviation of its costs is within ``atol + tol * |mean|``
-          (0.01 and 0),
-        * ``polish``: polish the best member with the trust region
-          (default true),
-
-        and the settings of :class:`SbmlsimOptimizer` but ``loss``, of
-        which ``max_iterations`` limits the generations (default 1000) and
-        the others the polish.
-    """
-
-    def __init__(self, options: dict[str, Any] | None = None):
-        super().__init__("differential_evolution", options)
-
-    def __repr__(self) -> str:
-        rep = f"<{self.__class__.__name__}"
-        if self.options:
-            rep += f" options={self.options}"
-        return rep + ">"
 
 
 def sbmlsim_objective(problem: Problem) -> SbmlsimObjective:

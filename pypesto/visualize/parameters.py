@@ -556,28 +556,17 @@ def _handle_inner_inputs(
         inner_xs_scales = result.problem.inner_scales
 
         if log10_scale_hier_sigma:
-            inner_problems_with_sigma = [
-                inner_calculator.inner_problem
-                for inner_calculator in result.problem.objective.calculator.inner_calculators
-                if isinstance(
-                    inner_calculator.inner_problem, RelativeInnerProblem
-                )
-                or isinstance(inner_calculator.inner_problem, SemiquantProblem)
-            ]
-            for inner_problem in inner_problems_with_sigma:
-                for inner_x_idx, inner_x_name in enumerate(inner_xs_names):
-                    if (inner_x_name in inner_problem.get_x_ids()) and (
-                        inner_problem.get_for_id(
-                            inner_x_name
-                        ).inner_parameter_type
-                        == InnerParameterType.SIGMA
-                    ):
-                        # Scale all values, lower and upper bounds
-                        for inner_x_for_start in inner_xs:
-                            inner_x_for_start[inner_x_idx] = scale_value(
-                                inner_x_for_start[inner_x_idx], LOG10
-                            )
-                        inner_xs_scales[inner_x_idx] = LOG10
+            sigma_ids = _get_inner_sigma_ids(
+                result.problem.objective.calculator
+            )
+            for inner_x_idx, inner_x_name in enumerate(inner_xs_names):
+                if inner_x_name in sigma_ids:
+                    # Scale all values, lower and upper bounds
+                    for inner_x_for_start in inner_xs:
+                        inner_x_for_start[inner_x_idx] = scale_value(
+                            inner_x_for_start[inner_x_idx], LOG10
+                        )
+                    inner_xs_scales[inner_x_idx] = LOG10
 
         for inner_x_idx, inner_scale in enumerate(inner_xs_scales):
             inner_lb[inner_x_idx] = scale_value(
@@ -591,6 +580,35 @@ def _handle_inner_inputs(
         inner_xs = None
 
     return inner_xs, inner_xs_names, inner_xs_scales, inner_lb, inner_ub
+
+
+def _get_inner_sigma_ids(calculator) -> set[str]:
+    """Get the IDs of the inner sigmas of a hierarchical objective.
+
+    Parameters
+    ----------
+    calculator:
+        The calculator of the objective of a hierarchical problem.
+    """
+    from ..objective.sbmlsim import SbmlsimInnerCalculator
+
+    if isinstance(calculator, SbmlsimInnerCalculator):
+        return set(
+            calculator.get_inner_par_ids_of_type(InnerParameterType.SIGMA)
+        )
+    return {
+        inner_x_name
+        for inner_calculator in calculator.inner_calculators
+        if isinstance(
+            inner_calculator.inner_problem,
+            RelativeInnerProblem | SemiquantProblem,
+        )
+        for inner_x_name in inner_calculator.inner_problem.get_x_ids()
+        if inner_calculator.inner_problem.get_for_id(
+            inner_x_name
+        ).inner_parameter_type
+        == InnerParameterType.SIGMA
+    }
 
 
 def parameters_correlation_matrix(
