@@ -282,32 +282,47 @@ def multistart(
     return rows
 
 
-def effective_sample_size(chains: np.ndarray) -> tuple[int, float]:
-    """Get the burn-in and the effective sample size of Markov chains.
+def effective_sample_size(chains: np.ndarray) -> tuple[int, float, float]:
+    """Get the burn-in and the effective sample sizes of Markov chains.
 
     The Geweke test of pyPESTO gives the burn-in of every chain and the
-    effective sample size of pyPESTO the one of the rest of it. The
-    effective sample size of the chains is the sum of theirs, none for a
-    chain which does not converge in its samples, and their burn-in the
-    median of theirs.
+    effective sample size of pyPESTO the one of the rest of it, none for a
+    chain which does not converge in its samples. As the Geweke test
+    rejects whole chains of hard problems, the effective sample size after a
+    burn-in of the first half of every chain is given as well. The effective
+    sample size of the chains is the sum of theirs, and their burn-in the
+    median of the ones of the Geweke test.
     """
-    burn_ins, sizes = [], []
+    burn_ins, sizes, half_sizes = [], [], []
     for chain in chains:
         trace = np.zeros((1, len(chain)))
-        result = pypesto.Result()
-        result.sample_result = McmcPtResult(
-            trace_x=chain[np.newaxis],
-            trace_neglogpost=trace,
-            trace_neglogprior=trace,
-            betas=[1.0],
-        )
-        burn_ins.append(sample.geweke_test(result))
-        sizes.append(sample.effective_sample_size(result) or 0.0)
-    return int(np.median(burn_ins)), float(np.sum(sizes))
+        for half in (False, True):
+            result = pypesto.Result()
+            result.sample_result = McmcPtResult(
+                trace_x=chain[np.newaxis],
+                trace_neglogpost=trace,
+                trace_neglogprior=trace,
+                betas=[1.0],
+            )
+            if half:
+                result.sample_result.burn_in = len(chain) // 2
+                half_sizes.append(sample.effective_sample_size(result) or 0.0)
+            else:
+                burn_ins.append(sample.geweke_test(result))
+                sizes.append(sample.effective_sample_size(result) or 0.0)
+    return (
+        int(np.median(burn_ins)),
+        float(np.sum(sizes)),
+        float(np.sum(half_sizes)),
+    )
 
 
 def sampling(
-    yaml: str, n_samples: int, seed: int, max_load: float | None = None
+    yaml: str,
+    n_samples: int,
+    seed: int,
+    n_chains: int | None = None,
+    max_load: float | None = None,
 ) -> list[dict]:
     """Sample the posterior with every simulator, one by one or as batches.
 
@@ -317,9 +332,13 @@ def sampling(
     threads of sbmlsim-core; one by one is the call per proposal of any
     objective. The effective sample size is the one of the chain at
     temperature 1 of parallel tempering and the sum of the ones of the
-    walkers of emcee (see :func:`effective_sample_size`).
+    walkers of emcee (see :func:`effective_sample_size`). ``n_chains`` is the
+    number of chains of parallel tempering and of walkers of emcee, twice the
+    number of CPUs by default.
     """
     n_cpus = os.cpu_count()
+    if n_chains is None:
+        n_chains = 2 * n_cpus
     setups = [
         ("amici", 1, False),
         ("sbmlsim", 1, False),
@@ -333,7 +352,6 @@ def sampling(
             problem, x = create_problem(yaml, simulator, **kwargs)
             np.random.seed(seed)
             if name == "parallel_tempering":
-                n_chains = 2 * n_cpus
                 sampler = sample.ParallelTemperingSampler(
                     internal_sampler=sample.AdaptiveMetropolisSampler(),
                     n_chains=n_chains,
@@ -349,7 +367,7 @@ def sampling(
                 wall = time.perf_counter() - start
                 chains = sampler.get_samples().trace_x[:1]
             else:
-                n_walkers = 2 * n_cpus
+                n_walkers = n_chains
                 sampler = sample.EmceeSampler(
                     nwalkers=n_walkers,
                     sampler_args={} if batch else {"vectorize": False},
@@ -362,7 +380,7 @@ def sampling(
                 sampler.sample(n_samples)
                 wall = time.perf_counter() - start
                 chains = sampler.sampler.get_chain().swapaxes(0, 1)
-            burn_in, ess = effective_sample_size(chains)
+            burn_in, ess, ess_half = effective_sample_size(chains)
             trace = sampler.get_samples().trace_neglogpost
             row = {
                 "sampler": name,
@@ -376,6 +394,8 @@ def sampling(
                 "burn_in": burn_in,
                 "effective_sample_size": ess,
                 "effective_samples_per_s": ess / wall,
+                "effective_sample_size_half": ess_half,
+                "effective_samples_half_per_s": ess_half / wall,
                 "best_neglogpost": float(np.nanmin(trace)),
             }
             report(row)
@@ -625,6 +645,12 @@ def main():
     )
     parser.add_argument("--n-samples", type=int, default=1000)
     parser.add_argument(
+        "--n-chains",
+        type=int,
+        help="the chains of parallel tempering and the walkers of emcee "
+        "(twice the number of CPUs)",
+    )
+    parser.add_argument(
         "--optimizers",
         nargs="+",
         choices=["fides", "scipy_ls_trf", "sbmlsim"],
@@ -693,7 +719,11 @@ def main():
             "sampling",
             args.sampling,
             lambda: sampling(
-                args.yaml, args.n_samples, args.seed, args.max_load
+                args.yaml,
+                args.n_samples,
+                args.seed,
+                args.n_chains,
+                args.max_load,
             ),
         ),
         (
