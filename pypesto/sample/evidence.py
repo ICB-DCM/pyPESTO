@@ -432,11 +432,15 @@ def bridge_sampling_log_evidence(
     for i in range(max_iter):
         # Compute h(θ) for posterior samples
         log_h_posterior_2 = log_s2 + log_p_y + log_proposal_posterior
-        log_h_posterior = logsumexp([log_h_posterior_1, log_h_posterior_2])
+        log_h_posterior = -logsumexp(
+            [log_h_posterior_1, log_h_posterior_2], axis=0
+        )
 
         # Compute h(θ) for proposal samples
         log_h_proposal_2 = log_s2 + log_p_y + log_proposal_proposal
-        log_h_proposal = logsumexp([log_h_proposal_1, log_h_proposal_2])
+        log_h_proposal = -logsumexp(
+            [log_h_proposal_1, log_h_proposal_2], axis=0
+        )
 
         # Calculate the numerator and denominator for the bridge sampling estimate
         temp = log_likelihood_proposal + log_prior_proposal + log_h_proposal
