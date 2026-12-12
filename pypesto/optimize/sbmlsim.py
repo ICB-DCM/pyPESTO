@@ -94,8 +94,8 @@ class SbmlsimOptimizer(Optimizer):
 
       * ``'trust_region'`` (default): the trust region reflective of
         :func:`scipy.optimize.least_squares` (``method='trf'``, its
-        subproblem solved exactly), the only one which reads ``loss``,
-        ``f_scale``, ``x_scale`` and ``diff_step``,
+        subproblem solved exactly), the only one which reads ``loss`` and
+        ``f_scale``,
       * ``'levenberg_marquardt'``: the Levenberg-Marquardt for a box of the
         crate `basin <https://crates.io/crates/basin>`_ (options ``tau``,
         ``rstep``, ``theta``),
@@ -142,7 +142,8 @@ class SbmlsimOptimizer(Optimizer):
       * ``'gbnm'``: the globalized bounded Nelder-Mead (``seed``,
         ``restart_candidates``, ``initial_simplex_fraction``).
 
-    The optimizers besides the least squares ones are the ones of basin.
+    The optimizers besides the trust region and the differential evolution
+    are the ones of basin.
     See `the optimizer
     <https://matthiaskoenig.github.io/sbmlsim-core/fitting/#the-optimizer>`_
     in the documentation of sbmlsim-core for what every method does, which
@@ -205,7 +206,9 @@ class SbmlsimOptimizer(Optimizer):
           residuals have a Gauss-Newton matrix far from the Hessian),
         * ``x_scale``: the scale of the parameters, a number, one per
           parameter, or ``'jac'``,
-        * ``diff_step``: the relative step of a difference quotient.
+        * ``diff_step``: the relative step of a difference quotient, and
+          ``automatic_diff_step``: a base step of the forward differences,
+          scaled by ``max(1, abs(x))``.
 
         A tolerance the method reads which is not given is the relative
         tolerance of the integrator of the objective, at least ``1e-8``. A
