@@ -15,3 +15,4 @@ from .priors import (
     get_parameter_prior_dict,
 )
 from .roadrunner import RoadRunnerObjective
+from .sbmlsim import SbmlsimObjective

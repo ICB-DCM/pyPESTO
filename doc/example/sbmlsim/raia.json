@@ -1,0 +1,49 @@
+{
+  "problem": "problem.yaml",
+  "machine": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
+    "cpus": 20,
+    "python": "3.14.10"
+  },
+  "versions": {
+    "pypesto": "0.8.0",
+    "amici": "1.2.0",
+    "roadrunner": "2.12.0",
+    "sbmlsim_core": "0.76.0+a2fb5869"
+  },
+  "tolerances": {
+    "relative": 1e-08,
+    "absolute": 1e-12
+  },
+  "evaluations": [
+    {
+      "simulator": "amici",
+      "threads": 1,
+      "fval": 346.0897841726925,
+      "fun_ms": 22.80670389882289,
+      "fun_grad_ms": 211.55057849828154
+    },
+    {
+      "simulator": "roadrunner",
+      "threads": 1,
+      "fval": 371.53668610997556,
+      "fun_ms": 11.872877951827832,
+      "fun_grad_ms": 235.44630834949203
+    },
+    {
+      "simulator": "sbmlsim",
+      "threads": 1,
+      "fval": 346.08978549260246,
+      "fun_ms": 2.806980549939908,
+      "fun_grad_ms": 61.47425840026699
+    },
+    {
+      "simulator": "sbmlsim",
+      "threads": 20,
+      "fval": 346.08978549260246,
+      "fun_ms": 3.6842067493125796,
+      "fun_grad_ms": 40.60922754870262
+    }
+  ],
+  "multistart": []
+}

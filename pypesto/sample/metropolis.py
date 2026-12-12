@@ -81,10 +81,13 @@ class MetropolisSampler(InternalSampler):
             x, lpost, lprior = self._perform_step(
                 x=x, lpost=lpost, lprior=lprior, beta=beta
             )
-            # record step
-            self.trace_x.append(x)
-            self.trace_neglogpost.append(-lpost)
-            self.trace_neglogprior.append(-lprior)
+            self._record(x, lpost, lprior)
+
+    def _record(self, x: np.ndarray, lpost: float, lprior: float):
+        """Record a step."""
+        self.trace_x.append(x)
+        self.trace_neglogpost.append(-lpost)
+        self.trace_neglogprior.append(-lprior)
 
     def make_internal(self, temper_lpost: bool):
         """
@@ -113,13 +116,29 @@ class MetropolisSampler(InternalSampler):
         x_new: np.ndarray = self._propose_parameter(x)
 
         # check if step lies within bounds
-        if any(x_new < self.problem.lb) or any(x_new > self.problem.ub):
+        if not self._in_bounds(x_new):
             # will not be accepted
             lpost_new = -np.inf
         else:
             # compute log posterior
             lpost_new = -self.neglogpost(x_new)
 
+        return self._accept_step(x, lpost, lprior, beta, x_new, lpost_new)
+
+    def _in_bounds(self, x: np.ndarray) -> bool:
+        """Check whether a proposal lies within the bounds."""
+        return not (any(x < self.problem.lb) or any(x > self.problem.ub))
+
+    def _accept_step(
+        self,
+        x: np.ndarray,
+        lpost: float,
+        lprior: float,
+        beta: float,
+        x_new: np.ndarray,
+        lpost_new: float,
+    ):
+        """Accept or reject an evaluated proposal and update the proposal."""
         # check posterior evaluation is successful
         if np.isnan(lpost_new):
             # will not be accepted

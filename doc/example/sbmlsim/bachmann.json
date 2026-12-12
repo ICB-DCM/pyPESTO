@@ -1,0 +1,47 @@
+{
+  "problem": "problem.yaml",
+  "machine": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
+    "cpus": 20,
+    "python": "3.14.10"
+  },
+  "versions": {
+    "pypesto": "0.8.0",
+    "amici": "1.2.0",
+    "roadrunner": "2.12.0",
+    "sbmlsim_core": "0.76.0+a2fb5869"
+  },
+  "tolerances": {
+    "relative": 1e-08,
+    "absolute": 1e-12
+  },
+  "evaluations": [
+    {
+      "simulator": "amici",
+      "threads": 1,
+      "fval": -419.1294800550637,
+      "fun_ms": 60.084144049324095,
+      "fun_grad_ms": 1835.3817683499074
+    },
+    {
+      "simulator": "roadrunner",
+      "threads": 1,
+      "error": "RuntimeError: CVODE Error: CV_TOO_CLOSE:; In virtual double rr::CVODEIntegrator::integrate(double, double)"
+    },
+    {
+      "simulator": "sbmlsim",
+      "threads": 1,
+      "fval": -419.1294804257668,
+      "fun_ms": 16.291284799808636,
+      "fun_grad_ms": 451.77240555058233
+    },
+    {
+      "simulator": "sbmlsim",
+      "threads": 20,
+      "fval": -419.1294804257668,
+      "fun_ms": 4.0103292994899675,
+      "fun_grad_ms": 77.92163359990809
+    }
+  ],
+  "multistart": []
+}
