@@ -625,8 +625,10 @@ def test_predictor_of_boehm(boehm):
     (condition,) = prediction.conditions
     assert condition.x_names == predictor.x_names
     assert condition.output_sensi.shape[1] == x.size
+    # a run with sensitivities takes the steps its error test needs, so its
+    # states are the ones of a run without them to the tolerances
     assert condition.output_weight == pytest.approx(
-        objective.simulate(problem.get_full_vector(x))["llh"], rel=1e-12
+        objective.simulate(problem.get_full_vector(x))["llh"], rel=1e-9
     )
     # along the gradient of the objective, the sensitivities are the slope of
     # the outputs
@@ -1127,8 +1129,10 @@ def test_sbmlsim_optimizer_methods(boehm, method):
         in ("least_squares", "gradient")
     )
     if optimizer.fit_method["kind"] in ("least_squares", "gradient"):
-        # BOBYQA moves a start next to a bound, as Powell's does
-        assert result.fval <= result.fval0 + 1e-9
+        # BOBYQA moves a start next to a bound, as Powell's does; the
+        # objective of an evaluation with sensitivities is the one without
+        # them to the tolerances, at a start which is the optimum already
+        assert result.fval <= result.fval0 * (1 + 1e-9)
 
 
 @pytest.fixture(scope="module")
@@ -1434,7 +1438,9 @@ def test_hierarchical_optimization(boehm_hierarchical):
             assert run[pypesto.C.INNER_PARAMETERS] == pytest.approx(
                 ret[pypesto.C.INNER_PARAMETERS], rel=1e-12
             )
-            assert run.fval == pytest.approx(ret[pypesto.C.FVAL], rel=1e-12)
+            # the optimizer evaluates with sensitivities, which take the
+            # steps their error test needs
+            assert run.fval == pytest.approx(ret[pypesto.C.FVAL], rel=1e-9)
     ax = pypesto.visualize.parameters(result, plot_inner_parameters=True)
     labels = [label.get_text() for label in ax.get_yticklabels()]
     assert "sd_pSTAT5A_rel" in " ".join(labels)
