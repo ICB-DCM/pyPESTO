@@ -275,7 +275,7 @@ def test_resampling_fails_for_objective_nowhere_finite():
     problem = pypesto.Problem(
         objective=pypesto.Objective(fun=lambda x: np.nan), lb=[-1.0], ub=[1.0]
     )
-    with pytest.raises(RuntimeError, match="finite"):
-        pypesto.startpoint.UniformStartpoints(check_fval=True)(
-            n_starts=1, problem=problem
-        )
+    method = pypesto.startpoint.UniformStartpoints(check_fval=True)
+    method.max_resamples = 3
+    with pytest.raises(RuntimeError, match="after 3 resamples"):
+        method(n_starts=1, problem=problem)

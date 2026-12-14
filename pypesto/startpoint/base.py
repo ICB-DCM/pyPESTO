@@ -79,6 +79,8 @@ class CheckedStartpoints(StartpointMethod, ABC):
         self.use_guesses: bool = use_guesses
         self.check_fval: bool = check_fval
         self.check_grad: bool = check_grad
+        #: maximum number of resamples per startpoint before giving up
+        self.max_resamples: int = 1000
 
     def __call__(
         self,
@@ -154,7 +156,6 @@ class CheckedStartpoints(StartpointMethod, ABC):
         ub: np.ndarray,
         objective: ObjectiveBase,
         priors: NegLogParameterPriors | None = None,
-        max_iterations: int = 1000,
     ) -> np.ndarray:
         """Check sampled points for fval, grad, and potentially resample ones.
 
@@ -165,8 +166,6 @@ class CheckedStartpoints(StartpointMethod, ABC):
         ub: Upper parameter bound.
         objective: Objective function, for evaluation.
         priors: Parameter priors, if available.
-        max_iterations: Maximum number of resamples per startpoint before
-            raising a RuntimeError.
 
         Returns
         -------
@@ -203,10 +202,10 @@ class CheckedStartpoints(StartpointMethod, ABC):
                 ):
                     break
 
-                if n_resamples >= max_iterations:
+                if n_resamples >= self.max_resamples:
                     raise RuntimeError(
                         "Could not find a startpoint with finite objective "
-                        f"value/gradient after {max_iterations} resamples."
+                        f"value/gradient after {self.max_resamples} resamples."
                     )
                 n_resamples += 1
 
