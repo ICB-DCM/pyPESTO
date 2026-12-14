@@ -122,7 +122,7 @@ class EmceeSampler(Sampler):
     def initialize(
         self,
         problem: Problem,
-        x0: np.ndarray | list[np.ndarray],
+        x0: np.ndarray | list[np.ndarray] | None,
     ) -> None:
         """Initialize the sampler.
 
@@ -139,6 +139,8 @@ class EmceeSampler(Sampler):
             Alternatively, a set of vectors can be provided, which will be used
             to initialize walkers. In this case, any remaining walkers will be
             initialized at points sampled uniformly within the problem bounds.
+            If None, the walkers are initialized from the problem's guesses,
+            and any remaining ones uniformly within the problem bounds.
         """
         import emcee
 
@@ -176,6 +178,18 @@ class EmceeSampler(Sampler):
                 if x0 is None
                 else np.atleast_2d(np.asarray(x0))
             )
+            if x0.ndim != 2:
+                raise ValueError(
+                    f"x0 must be a vector or a list of vectors, got an array "
+                    f"of shape {x0.shape}."
+                )
+            if len(x0) == 0:
+                logger.warning(
+                    "No start vector was provided to initialize the walker "
+                    "positions. They are taken from the problem's guesses and "
+                    "sampled uniformly within the bounds, so sampling may be "
+                    "inefficient."
+                )
             if len(x0) == 1:
                 initial_state = self.get_epsilon_ball_initial_state(
                     center=x0[0],

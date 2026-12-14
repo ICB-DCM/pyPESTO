@@ -222,6 +222,11 @@ def test_emcee_x0_shapes(x0):
     sampler = sample.EmceeSampler(nwalkers=nwalkers)
     sampler.initialize(problem, x0)
 
+    assert np.all(sampler.state >= problem.lb)
+    assert np.all(sampler.state <= problem.ub)
+    # the guesses of the problem are restored
+    assert problem.x_guesses_full.shape[0] == 0
+
     # the given vectors are used as walker starting positions
     if x0 is not None:
         given = np.atleast_2d(np.asarray(x0))
@@ -231,6 +236,14 @@ def test_emcee_x0_shapes(x0):
     sampler.sample(N_SAMPLE_FEW)
     trace_x = sampler.get_samples().trace_x
     assert trace_x.shape == (1, nwalkers * N_SAMPLE_FEW, 2)
+
+
+def test_emcee_x0_3d_raises():
+    """An x0 with too many dimensions is rejected."""
+    pytest.importorskip("emcee")
+    sampler = sample.EmceeSampler(nwalkers=6)
+    with pytest.raises(ValueError, match="x0 must be"):
+        sampler.initialize(gaussian_problem(), np.zeros((2, 2, 2)))
 
 
 def test_regularize_covariance():
