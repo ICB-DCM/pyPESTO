@@ -564,7 +564,8 @@ class AmiciObjective(ObjectiveBase):
         if condition_ix in self.steadystate_guesses["data"]:
             guess_data = self.steadystate_guesses["data"][condition_ix]
             if guess_data["x_ss"] is not None:
-                x_ss_guess = guess_data["x_ss"]
+                # copy, as it should not be updated in place
+                x_ss_guess = guess_data["x_ss"].copy()
             if guess_data["sx_ss"] is not None:
                 linear_update = (
                     guess_data["sx_ss"]
@@ -577,7 +578,7 @@ class AmiciObjective(ObjectiveBase):
                 )
                 # limit linear updates to max 20 % elementwise change
                 if (linear_update / (x_ss_guess + np.spacing(1))).max() < 0.2:
-                    x_ss_guess = x_ss_guess + linear_update
+                    x_ss_guess += linear_update
 
         self.edatas[condition_ix].x0 = tuple(x_ss_guess)
 
