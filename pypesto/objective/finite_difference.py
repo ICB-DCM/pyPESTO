@@ -493,7 +493,7 @@ class FD(ObjectiveBase):
                     x=x,
                     fval=result.get(GRAD),
                     f_fval=f_grad,
-                    delta_vec=self.delta_fun.get(),
+                    delta_vec=self.delta_grad.get(),
                     fd_method=self.method,
                 )
                 # make it symmetric
