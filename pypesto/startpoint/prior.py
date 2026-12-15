@@ -5,6 +5,7 @@ import logging
 import numpy as np
 
 from ..objective import NegLogParameterPriors, NegLogPriors
+from ..objective.pre_post_process import FixedParametersProcessor
 from .base import CheckedStartpoints
 from .uniform import uniform
 
@@ -60,7 +61,11 @@ class PriorStartpoints(CheckedStartpoints):
         lb: Lower parameter bound.
         ub: Upper parameter bound.
         priors: Parameter priors. If available, samples from priors;
-            otherwise falls back to uniform sampling.
+            otherwise falls back to uniform sampling. The priors are indexed
+            in the full parameter vector; if they know of fixed parameters
+            (via ``update_from_problem``, as those of a
+            :class:`pypesto.Problem`) and ``lb`` and ``ub`` cover only the
+            free parameters, their samples are mapped to those.
         max_iterations: Maximum number of resampling iterations to ensure
             all samples are within bounds.
 
@@ -73,6 +78,8 @@ class PriorStartpoints(CheckedStartpoints):
             return uniform(n_starts=n_starts, lb=lb, ub=ub)
 
         n_par = len(lb)
+        # position in the startpoints of each prior index
+        positions = _prior_positions(priors=priors, n_par=n_par)
         lb_reshaped = lb.reshape(1, -1)
         ub_reshaped = ub.reshape(1, -1)
 
@@ -89,16 +96,29 @@ class PriorStartpoints(CheckedStartpoints):
             # Generate new samples for the selected rows
             new_samples = np.zeros((n_resample, n_par))
 
-            # Sample from priors where available
-            prior_samples_dict = priors.sample(n_samples=n_resample)
-            for param_index in prior_samples_dict.keys():
-                new_samples[:, param_index] = prior_samples_dict[param_index]
+            # Sample from priors where available (the priors of fixed
+            #  parameters are not used); seeded from the global random state,
+            #  such that `np.random.seed` makes the startpoints reproducible
+            prior_samples_dict = priors.sample(
+                n_samples=n_resample,
+                rng=np.random.randint(2**32, dtype=np.uint32),
+            )
+            with_prior = set()
+            for param_index, prior_samples in prior_samples_dict.items():
+                position = (
+                    param_index
+                    if positions is None
+                    else positions.get(param_index)
+                )
+                if position is not None:
+                    new_samples[:, position] = prior_samples
+                    with_prior.add(position)
 
             # Fill in uniform samples for parameters without priors
-            for param_index in range(n_par):
-                if param_index not in prior_samples_dict.keys():
-                    new_samples[:, param_index] = np.random.uniform(
-                        lb[param_index], ub[param_index], n_resample
+            for position in range(n_par):
+                if position not in with_prior:
+                    new_samples[:, position] = np.random.uniform(
+                        lb[position], ub[position], n_resample
                     )
 
             # Replace selected rows in the main array
@@ -126,3 +146,27 @@ class PriorStartpoints(CheckedStartpoints):
             rows_to_resample = np.any(out_of_bounds, axis=1)
 
         return samples
+
+
+def _prior_positions(
+    priors: NegLogParameterPriors | NegLogPriors, n_par: int
+) -> dict[int, int] | None:
+    """Map the parameter indices of priors to positions in the startpoints.
+
+    The priors are indexed in the full parameter vector. If they know of
+    fixed parameters and the startpoints cover only the `n_par` free
+    parameters, the index of a free parameter maps to its position among the
+    free parameters, and those of fixed parameters are left out. Otherwise
+    (``None``), the startpoints are full vectors, and the indices are the
+    positions.
+    """
+    processor = priors.pre_post_processor
+    if (
+        isinstance(processor, FixedParametersProcessor)
+        and len(processor.x_free_indices) == n_par
+    ):
+        return {
+            int(index): position
+            for position, index in enumerate(processor.x_free_indices)
+        }
+    return None

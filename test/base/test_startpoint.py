@@ -243,3 +243,84 @@ def test_prior_startpoints_no_priors():
     assert xs.shape == (20, dim)
     assert np.all(xs >= lb)
     assert np.all(xs <= ub)
+
+
+def _problem_with_priors_and_fixed_parameter(
+    x_fixed_index: int, prior_indices: list[int]
+) -> pypesto.Problem:
+    """A problem with narrow normal priors at -5, 0, 5 and a fixed parameter."""
+    from pypesto.objective import NegLogParameterPriors
+    from pypesto.objective.priors import get_parameter_prior_dict
+
+    means = [-5.0, 0.0, 5.0]
+    priors = NegLogParameterPriors(
+        [
+            get_parameter_prior_dict(ix, "normal", [means[ix], 0.1], "lin")
+            for ix in prior_indices
+        ]
+    )
+    return pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: np.sum(x**2)),
+        lb=-10 * np.ones(3),
+        ub=10 * np.ones(3),
+        x_priors_defs=priors,
+        x_fixed_indices=[x_fixed_index],
+        x_fixed_vals=[1.0],
+    )
+
+
+@pytest.mark.parametrize("x_fixed_index", [0, 1, 2])
+def test_minimize_priors_fixed_parameters(x_fixed_index):
+    """Multi-start optimization with priors and a fixed parameter."""
+    import pypesto.optimize as optimize
+
+    problem = _problem_with_priors_and_fixed_parameter(
+        x_fixed_index, prior_indices=[0, 1, 2]
+    )
+    result = optimize.minimize(
+        problem=problem,
+        optimizer=optimize.ScipyOptimizer(options={"maxiter": 5}),
+        n_starts=3,
+        progress_bar=False,
+    )
+    assert len(result.optimize_result) == 3
+    for x0 in result.optimize_result.x0:
+        assert x0[x_fixed_index] == 1.0
+
+
+@pytest.mark.parametrize(
+    "x_fixed_index, prior_indices",
+    [(0, [0, 1, 2]), (1, [0, 1, 2]), (2, [0, 1, 2]), (0, [0, 1]), (1, [2])],
+)
+def test_prior_startpoints_fixed_parameters(x_fixed_index, prior_indices):
+    """The startpoints of the free parameters follow their priors."""
+    from pypesto.startpoint import PriorStartpoints
+
+    problem = _problem_with_priors_and_fixed_parameter(
+        x_fixed_index, prior_indices
+    )
+    xs = PriorStartpoints(use_guesses=False)(n_starts=50, problem=problem)
+
+    assert xs.shape == (50, 2)
+    means = [-5.0, 0.0, 5.0]
+    for col, ix in enumerate(problem.x_free_indices):
+        if ix in prior_indices:
+            assert abs(xs[:, col].mean() - means[ix]) < 0.2
+            assert xs[:, col].std() < 0.2
+        else:
+            # uniform on [-10, 10]
+            assert xs[:, col].std() > 1.0
+
+
+def test_prior_startpoints_seed():
+    """Prior startpoints are reproducible with `np.random.seed`."""
+    from pypesto.startpoint import PriorStartpoints
+
+    problem = _problem_with_priors_and_fixed_parameter(1, [0, 2])
+    xs = []
+    for _ in range(2):
+        np.random.seed(0)
+        xs.append(
+            PriorStartpoints(use_guesses=False)(n_starts=5, problem=problem)
+        )
+    np.testing.assert_array_equal(xs[0], xs[1])
