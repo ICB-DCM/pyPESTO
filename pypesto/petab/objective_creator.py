@@ -1323,21 +1323,29 @@ class SbmlsimObjectiveCreator(ObjectiveCreator):
         :class:`pypesto.petab.PetabImporter`. Parameters not listed are on
         linear scale. For PEtab v1, the scales are the ones of the
         ``parameterScale`` column.
+    hierarchical:
+        Whether to create the objective of hierarchical optimization, whose
+        inner parameters (the offsets, scalings and sigmas of relative data
+        the ``parameterType`` column marks) sbmlsim-core solves in closed
+        form. Ordinal, censored and semiquantitative data are not supported.
     """
 
     def __init__(
         self,
         petab_problem: petab.Problem | v2.Problem,
         parameter_scales: dict[str, str] | None = None,
+        hierarchical: bool = False,
     ):
         self.petab_problem = petab_problem
         self.parameter_scales = parameter_scales or {}
+        self.hierarchical = hierarchical
         if unsupported := get_petab_non_quantitative_data_types(
             petab_problem
         ) - {RELATIVE}:
             raise NotImplementedError(
                 f"Data types {sorted(unsupported)} are not supported by the "
-                "'sbmlsim' simulator type."
+                "'sbmlsim' simulator type, which supports hierarchical "
+                "optimization of relative data only."
             )
 
     def create_objective(self, **kwargs) -> SbmlsimObjective:
@@ -1350,9 +1358,16 @@ class SbmlsimObjectiveCreator(ObjectiveCreator):
             ``jacobian``, ``threads``, ``relative_tolerance`` and
             ``absolute_tolerance``.
         """
-        from ..objective.sbmlsim import petab_files
+        from ..objective.sbmlsim import SbmlsimInnerCalculator, petab_files
 
+        calculator = None
         x_ids = list(self.petab_problem.x_ids)
+        if self.hierarchical:
+            calculator = SbmlsimInnerCalculator.from_petab_problem(
+                self.petab_problem, self.parameter_scales
+            )
+            inner_ids = set(calculator.get_inner_par_ids())
+            x_ids = [x_id for x_id in x_ids if x_id not in inner_ids]
         if isinstance(self.petab_problem, petab.Problem):
             x_scales = [
                 self.petab_problem.parameter_df.loc[
@@ -1368,5 +1383,6 @@ class SbmlsimObjectiveCreator(ObjectiveCreator):
             yaml=yaml,
             x_ids=x_ids,
             x_scales=x_scales,
+            calculator=calculator,
             **kwargs,
         )
