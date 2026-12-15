@@ -227,7 +227,7 @@ class PymcSampler(Sampler):
         options.setdefault("chains", 1)
         return options
 
-    def initialize(self, problem: Problem, x0: np.ndarray):
+    def initialize(self, problem: Problem, x0: np.ndarray | None):
         """
         Initialize the sampler.
 
@@ -236,7 +236,10 @@ class PymcSampler(Sampler):
         problem:
             The problem for which to sample.
         x0:
-            Should, but is not required to, be used as initial parameter.
+            Optional initial values in full or reduced parameter order.
+            Stored in ``self.x0`` as a reduced vector of length
+            ``problem.dim``, ordered by the free parameters. Use
+            ``None`` to let PyMC choose initial values.
         """
         self.problem = problem
         if x0 is not None:
@@ -266,13 +269,7 @@ class PymcSampler(Sampler):
         x0 = None
         x_names_free = problem.get_reduced_vector(problem.x_names)
         if self.x0 is not None:
-            x0 = {
-                x_name: val
-                # FIXME: address https://github.com/ICB-DCM/pyPESTO/issues/1681
-                #  and change to strict=True
-                for x_name, val in zip(problem.x_names, self.x0, strict=False)
-                if x_name in x_names_free
-            }
+            x0 = dict(zip(x_names_free, self.x0, strict=True))
 
         # create model context
         with pymc.Model():
