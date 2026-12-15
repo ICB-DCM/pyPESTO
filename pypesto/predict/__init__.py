@@ -7,4 +7,5 @@ optional post-processing.
 """
 
 from .amici_predictor import AmiciPredictor
+from .sbmlsim_predictor import SbmlsimPredictor
 from .task import PredictorTask

@@ -278,6 +278,15 @@ class SbmlsimObjective(ObjectiveBase):
         max_order = 2 if mode == MODE_FUN else 1
         return max(sensi_orders) <= max_order
 
+    @property
+    def estimated_indices(self) -> list[int]:
+        """The positions of the parameters the PEtab problem estimates in x.
+
+        In the order of the parameters of sbmlsim-core; every other entry of
+        a parameter vector is fixed in the PEtab problem.
+        """
+        return self._index.tolist()
+
     def _to_search(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Map a parameter vector to the search space of sbmlsim-core.
 
@@ -393,6 +402,7 @@ class SbmlsimObjective(ObjectiveBase):
     def simulate(
         self,
         x: np.ndarray,
+        sensitivities: bool = False,
         simulation_table: bool = True,
     ) -> dict[str, Any]:
         """Simulate the PEtab problem at a parameter vector.
@@ -401,6 +411,10 @@ class SbmlsimObjective(ObjectiveBase):
         ----------
         x:
             The full parameter vector, on the scales ``x_scales``.
+        sensitivities:
+            Whether to integrate the forward sensitivities of the
+            experiments, for the derivatives of the simulated observables
+            ``simulated_sensitivities``.
         simulation_table:
             Whether to include the PEtab simulation table.
 
@@ -410,13 +424,37 @@ class SbmlsimObjective(ObjectiveBase):
         the simulated observables ``simulated``, the noise ``sigma`` and the
         log-likelihood ``log_likelihoods`` of every measurement, the PEtab
         simulation table as TSV (``simulation_table``) and the failed
-        simulations (``failures``).
+        simulations (``failures``). With ``sensitivities``,
+        ``simulated_sensitivities`` are the derivatives of ``simulated``
+        with respect to every entry of ``x`` on its scale,
+        ``(n_measurements, x.size)``, 0 for the entries which the PEtab
+        problem does not estimate and ``nan`` in the rows of a failed
+        simulation or one without sensitivities (algebraic rules, delays).
         """
+        x = np.asarray(x, dtype=float)
         values = self.parameter_values(x)
-        return self.sbmlsim_problem.evaluate(
-            [values[x_id] for x_id in self.sbmlsim_problem.parameters],
+        estimated = self.sbmlsim_problem.parameters
+        evaluation = self.sbmlsim_problem.evaluate(
+            [values[x_id] for x_id in estimated],
             simulation_table=simulation_table,
+            sensitivities=sensitivities,
         )
+        if sensitivities:
+            # the chain rule from the linear values to the scales of x, for
+            # the parameters of the objective
+            columns = [
+                (column, self.x_ids.index(x_id))
+                for column, x_id in enumerate(estimated)
+                if x_id in self.fit_problem.parameters
+            ]
+            derivatives = evaluation["simulated_sensitivities"]
+            out = np.zeros((derivatives.shape[0], x.size))
+            for column, i in columns:
+                out[:, i] = derivatives[:, column] * _derivative(
+                    values[self.x_ids[i]], self.x_scales[i]
+                )
+            evaluation["simulated_sensitivities"] = out
+        return evaluation
 
 
 def petab_files(
@@ -491,6 +529,15 @@ def _unscale(value: float, scale: str) -> float:
     if scale == LOG:
         return float(np.exp(value))
     return float(value)
+
+
+def _derivative(value: float, scale: str) -> float:
+    """Get the derivative of the linear value of a parameter on a scale."""
+    if scale == LOG10:
+        return float(value * np.log(10.0))
+    if scale == LOG:
+        return float(value)
+    return 1.0
 
 
 def _scale(value: float, scale: str) -> float:
