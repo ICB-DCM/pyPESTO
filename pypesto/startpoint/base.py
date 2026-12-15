@@ -250,7 +250,7 @@ class FunctionStartpoints(CheckedStartpoints):
         ----------
         function: The callable sampling startpoints.
         use_guesses, check_fval, check_grad, max_resamples:
-            As in CheckedStartpoints.
+            As in :class:`~pypesto.startpoint.CheckedStartpoints`.
         """
         super().__init__(
             use_guesses=use_guesses,
