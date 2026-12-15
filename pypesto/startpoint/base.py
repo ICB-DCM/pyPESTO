@@ -62,6 +62,7 @@ class CheckedStartpoints(StartpointMethod, ABC):
         use_guesses: bool = True,
         check_fval: bool = False,
         check_grad: bool = False,
+        max_resamples: int = 1000,
     ):
         """Initialize.
 
@@ -75,10 +76,14 @@ class CheckedStartpoints(StartpointMethod, ABC):
         check_grad:
             Whether to check gradients at the startpoint, and resample
             if not finite.
+        max_resamples:
+            Maximum number of resamples per startpoint before raising an
+            error, if ``check_fval`` or ``check_grad`` keep failing.
         """
         self.use_guesses: bool = use_guesses
         self.check_fval: bool = check_fval
         self.check_grad: bool = check_grad
+        self.max_resamples: int = max_resamples
 
     def __call__(
         self,
@@ -112,7 +117,11 @@ class CheckedStartpoints(StartpointMethod, ABC):
 
         # check, resample and order startpoints
         xs = self.check_and_resample(
-            xs=xs, lb=lb, ub=ub, objective=problem.objective
+            xs=xs,
+            lb=lb,
+            ub=ub,
+            objective=problem.objective,
+            priors=problem.x_priors,
         )
 
         return xs
@@ -188,6 +197,7 @@ class CheckedStartpoints(StartpointMethod, ABC):
             fvals[ix] = ret.get(FVAL, np.nan)
 
             # loop until all requested sensis are finite
+            n_resamples = 0
             while True:
                 # discontinue if all requested sensis are finite
                 if (0 not in sensi_orders or np.isfinite(ret[FVAL])) and (
@@ -195,8 +205,15 @@ class CheckedStartpoints(StartpointMethod, ABC):
                 ):
                     break
 
+                if n_resamples >= self.max_resamples:
+                    raise RuntimeError(
+                        "Could not find a startpoint with finite objective "
+                        f"value/gradient after {self.max_resamples} resamples."
+                    )
+                n_resamples += 1
+
                 # resample a single point
-                x = self.sample(n_starts=1, lb=lb, ub=ub, priors=priors)
+                x = self.sample(n_starts=1, lb=lb, ub=ub, priors=priors)[0]
 
                 # evaluate candidate
                 objective.initialize()
@@ -225,18 +242,21 @@ class FunctionStartpoints(CheckedStartpoints):
         use_guesses: bool = True,
         check_fval: bool = False,
         check_grad: bool = False,
+        max_resamples: int = 1000,
     ):
         """Initialize.
 
         Parameters
         ----------
         function: The callable sampling startpoints.
-        use_guesses, check_fval, check_grad: As in CheckedStartpoints.
+        use_guesses, check_fval, check_grad, max_resamples:
+            As in :class:`~pypesto.startpoint.CheckedStartpoints`.
         """
         super().__init__(
             use_guesses=use_guesses,
             check_fval=check_fval,
             check_grad=check_grad,
+            max_resamples=max_resamples,
         )
         self.function: Callable = function
 

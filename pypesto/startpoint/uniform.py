@@ -48,10 +48,12 @@ class UniformStartpoints(FunctionStartpoints):
         use_guesses: bool = True,
         check_fval: bool = False,
         check_grad: bool = False,
+        max_resamples: int = 1000,
     ):
         super().__init__(
             function=uniform,
             use_guesses=use_guesses,
             check_fval=check_fval,
             check_grad=check_grad,
+            max_resamples=max_resamples,
         )
