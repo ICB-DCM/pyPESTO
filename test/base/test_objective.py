@@ -467,6 +467,8 @@ def test_fd_hess_via_grad_uses_delta_grad():
     )
     # Hessian alone, without a prior call that would set up delta_fun
     hess = obj_fd(np.ones(1), sensi_orders=(2,))
+    # Forward FD of grad = 4x^3 at x=1 with step h gives 12 + 12h + 4h^2:
+    # ~12.000012 with delta_grad, but 13.24 if delta_fun were used.
     assert np.allclose(hess, [[12.0]], rtol=1e-4)
 
 
