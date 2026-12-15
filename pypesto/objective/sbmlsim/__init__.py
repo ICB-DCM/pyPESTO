@@ -11,7 +11,8 @@ a thread pool of the engine, with the GIL released.
 
 # the objective is documented in `pypesto.objective`, which exports it
 __all__ = [
+    "SbmlsimInnerCalculator",
     "petab_files",
 ]
 
-from .sbmlsim import SbmlsimObjective, petab_files
+from .sbmlsim import SbmlsimInnerCalculator, SbmlsimObjective, petab_files

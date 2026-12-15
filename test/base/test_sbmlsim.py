@@ -13,10 +13,16 @@ import pytest
 from petab import v2
 
 import pypesto
+import pypesto.optimize
 import pypesto.petab
 from pypesto.C import MODE_RES
-from pypesto.objective.sbmlsim import SbmlsimObjective, petab_files
+from pypesto.objective.sbmlsim import (
+    SbmlsimInnerCalculator,
+    SbmlsimObjective,
+    petab_files,
+)
 from pypesto.objective.sbmlsim.sbmlsim import _dlinear
+from pypesto.petab.objective_creator import SbmlsimObjectiveCreator
 
 sbmlsim_core = pytest.importorskip("sbmlsim_core")
 petabtests = pytest.importorskip("petabtests")
@@ -621,10 +627,12 @@ def test_importer_of_sbmlsim(boehm):
         )
 
 
-def test_relative_data_without_hierarchical_optimization():
-    """Offsets, scalings and sigmas of relative data are estimated as others.
+@pytest.fixture(scope="module")
+def boehm_hierarchical():
+    """The hierarchical and the full problem of Boehm with relative data.
 
-    Hierarchical optimization is not supported with sbmlsim-core.
+    Offsets, scalings and sigmas, as in the tests of the hierarchical
+    optimization with AMICI.
     """
     from pypesto.testing.examples import (
         get_Boehm_JProteomeRes2014_hierarchical_petab_corrected_bounds,
@@ -633,16 +641,297 @@ def test_relative_data_without_hierarchical_optimization():
     petab_problem = (
         get_Boehm_JProteomeRes2014_hierarchical_petab_corrected_bounds()
     )
-    problem = pypesto.petab.PetabImporter(
-        petab_problem, simulator_type="sbmlsim"
-    ).create_problem(relative_tolerance=RTOL, absolute_tolerance=ATOL)
-    assert problem.x_names == list(petab_problem.x_ids)
-    x = problem.get_reduced_vector(np.asarray(petab_problem.x_nominal_scaled))
-    fval, grad = problem.objective(x, sensi_orders=(0, 1))
-    assert np.isfinite(fval)
-    assert np.all(np.isfinite(grad))
+    problems = {}
+    for hierarchical in (True, False):
+        importer = pypesto.petab.PetabImporter(
+            petab_problem, simulator_type="sbmlsim", hierarchical=hierarchical
+        )
+        problems[hierarchical] = importer.create_problem(
+            relative_tolerance=RTOL, absolute_tolerance=ATOL
+        )
+    return petab_problem, problems[True], problems[False]
 
-    with pytest.raises(NotImplementedError, match="Hierarchical optimization"):
+
+def test_hierarchical_objective(boehm_hierarchical):
+    """The hierarchical objective is the full one at the inner optimum."""
+    petab_problem, problem, full = boehm_hierarchical
+    assert isinstance(problem, pypesto.problem.HierarchicalProblem)
+    objective = sbmlsim_objective(problem)
+    assert objective.hierarchical and not sbmlsim_objective(full).hierarchical
+    inner_ids = [
+        f"{kind}_{observable_id}"
+        for kind in ("offset", "scaling")
+        for observable_id in ("pSTAT5A_rel", "pSTAT5B_rel", "rSTAT5A_rel")
+    ] + ["sd_pSTAT5A_rel", "sd_pSTAT5B_rel", "sd_rSTAT5A_rel"]
+    assert sorted(problem.inner_x_names) == sorted(inner_ids)
+    assert not set(inner_ids) & set(problem.x_names)
+    assert set(problem.x_names) | set(inner_ids) == set(full.x_names)
+    assert sorted(problem.relative_observable_ids) == [
+        "pSTAT5A_rel",
+        "pSTAT5B_rel",
+        "rSTAT5A_rel",
+    ]
+    assert problem.semiquant_observable_ids is None
+    assert problem.inner_scales == ["lin"] * len(inner_ids)
+    bounds = {
+        x_id: (lb, ub)
+        for x_id, lb, ub in zip(
+            problem.inner_x_names,
+            problem.inner_lb,
+            problem.inner_ub,
+            strict=True,
+        )
+    }
+    assert bounds["sd_pSTAT5A_rel"] == (0.0, np.inf)
+    assert bounds["offset_pSTAT5A_rel"] == (-100.0, 100.0)
+
+    x = problem.get_reduced_vector(
+        np.asarray(
+            [
+                petab_problem.x_nominal_scaled[petab_problem.x_ids.index(x_id)]
+                for x_id in problem.x_names
+            ]
+        )
+    )
+    ret = problem.objective(x, sensi_orders=(0, 1), return_dict=True)
+    inner = dict(
+        zip(
+            problem.inner_x_names, ret[pypesto.C.INNER_PARAMETERS], strict=True
+        )
+    )
+    # the full problem at the inner optimum
+    values = dict(
+        zip(problem.x_names, problem.get_full_vector(x), strict=True)
+    )
+    values.update(inner)
+    x_full = full.get_reduced_vector(
+        np.asarray([values[x_id] for x_id in full.x_names])
+    )
+    fval, grad = full.objective(x_full, sensi_orders=(0, 1))
+    assert ret[pypesto.C.FVAL] == pytest.approx(fval, rel=1e-10)
+    outer = [
+        full.x_free_indices.index(full.x_names.index(x_id))
+        for x_id in np.asarray(problem.x_names)[problem.x_free_indices]
+    ]
+    # the envelope theorem: the gradient of the outer parameters is the
+    # partial one, and the one of the inner parameters vanishes, to the
+    # tolerances of the integrator
+    scale = np.abs(grad).max()
+    assert ret[pypesto.C.GRAD] == pytest.approx(
+        grad[outer], rel=1e-6, abs=1e-6 * scale
+    )
+    inner_free = np.setdiff1d(np.arange(len(grad)), outer)
+    assert np.abs(grad[inner_free]).max() < 1e-6 * scale
+    # the inner parameters are their closed form: a fit of the full problem
+    # in them does not lower the objective
+    assert fval <= min(
+        full.objective(x_full + step)
+        for step in 1e-3 * np.eye(len(x_full))[inner_free]
+    )
+    # residuals of the same profile
+    res = problem.objective(x, sensi_orders=(0,), mode=MODE_RES)
+    assert 0.5 * res @ res - objective.cost_offset == pytest.approx(fval)
+    # the simulation at the inner optimum
+    evaluation = objective.simulate(problem.get_full_vector(x))
+    assert -evaluation["llh"] == pytest.approx(fval)
+
+
+# the conversion of the problem to PEtab v2 says how it converts its scales
+@pytest.mark.filterwarnings("ignore:Parameter scales are not supported")
+def test_hierarchical_petab_v2(boehm_hierarchical):
+    """A hierarchical PEtab v2 problem is the one of PEtab v1."""
+    from pypesto.testing.examples import (
+        get_Boehm_JProteomeRes2014_hierarchical_petab_v2,
+    )
+
+    _, problem, _ = boehm_hierarchical
+    importer = pypesto.petab.PetabImporter(
+        get_Boehm_JProteomeRes2014_hierarchical_petab_v2(),
+        simulator_type="sbmlsim",
+        hierarchical=True,
+    )
+    problem_v2 = importer.create_problem(
+        relative_tolerance=RTOL, absolute_tolerance=ATOL
+    )
+    assert isinstance(problem_v2, pypesto.problem.HierarchicalProblem)
+    assert sorted(problem_v2.inner_x_names) == sorted(problem.inner_x_names)
+    # the same point, on the scales of each problem
+    x_v1 = problem.get_reduced_vector(np.zeros(problem.dim_full))
+    values = dict(
+        zip(problem.x_names, problem.get_full_vector(x_v1), strict=True)
+    )
+    x_v2 = problem_v2.get_reduced_vector(
+        np.asarray(
+            [
+                (
+                    10 ** values[x_id]
+                    if problem.x_scales[problem.x_names.index(x_id)] == "log10"
+                    else values[x_id]
+                )
+                for x_id in problem_v2.x_names
+            ]
+        )
+    )
+    ret_v1 = problem.objective(x_v1, return_dict=True)
+    ret_v2 = problem_v2.objective(x_v2, return_dict=True)
+    assert ret_v2[pypesto.C.FVAL] == pytest.approx(
+        ret_v1[pypesto.C.FVAL], rel=1e-8
+    )
+    inner_v1 = dict(
+        zip(
+            problem.inner_x_names,
+            ret_v1[pypesto.C.INNER_PARAMETERS],
+            strict=True,
+        )
+    )
+    inner_v2 = dict(
+        zip(
+            problem_v2.inner_x_names,
+            ret_v2[pypesto.C.INNER_PARAMETERS],
+            strict=True,
+        )
+    )
+    assert inner_v2 == pytest.approx(inner_v1, rel=1e-6)
+
+
+def test_hierarchical_refusals(boehm_hierarchical):
+    """Non-quantitative data and mismatched inner parameters are refused."""
+    from pypesto.C import MEASUREMENT_TYPE
+
+    petab_problem, problem, _ = boehm_hierarchical
+    ordinal = copy.deepcopy(petab_problem)
+    ordinal.measurement_df[MEASUREMENT_TYPE] = "ordinal"
+    with pytest.raises(NotImplementedError, match="not supported by the 'sbm"):
+        SbmlsimObjectiveCreator(ordinal, hierarchical=True)
+    with pytest.raises(NotImplementedError, match="not supported by the 'sbm"):
         pypesto.petab.PetabImporter(
-            petab_problem, simulator_type="sbmlsim", hierarchical=True
-        ).create_problem()
+            ordinal,
+            simulator_type="sbmlsim",
+            hierarchical=True,
+            validate_petab_hierarchical=False,
+        ).create_objective_creator("sbmlsim")
+    with pytest.raises(ValueError, match="offsets, scalings and sigmas"):
+        SbmlsimInnerCalculator({"a": "ordinal"}, [0.0], [1.0], ["lin"])
+    with pytest.raises(ValueError, match="one entry per inner parameter"):
+        SbmlsimInnerCalculator({"a": "offset"}, [0.0], [1.0], [])
+    # the inner parameters of the calculator are the ones of sbmlsim-core
+    objective = sbmlsim_objective(problem)
+    files, yaml = petab_files(petab_problem)
+    calculator = copy.deepcopy(objective.calculator)
+    del calculator.inner_parameter_types["sd_pSTAT5A_rel"]
+    with pytest.raises(ValueError, match="not the ones sbmlsim-core solves"):
+        SbmlsimObjective(
+            files,
+            yaml,
+            x_ids=objective.x_ids,
+            x_scales=objective.x_scales,
+            calculator=calculator,
+        )
+    with pytest.raises(ValueError, match="are no parameters of the objective"):
+        SbmlsimObjective(
+            files,
+            yaml,
+            x_ids=[*objective.x_ids, "sd_pSTAT5A_rel"],
+            x_scales=[*objective.x_scales, "lin"],
+            calculator=objective.calculator,
+        )
+
+
+def test_hierarchical_inner_parameter_scales(boehm_hierarchical):
+    """The inner parameters are on their scales, as pyPESTO's solvers give."""
+    petab_problem, problem, _ = boehm_hierarchical
+    objective = sbmlsim_objective(problem)
+    calculator = copy.deepcopy(objective.calculator)
+    calculator.scales = [
+        "log10" if x_id.startswith("scaling_") else scale
+        for x_id, scale in zip(
+            calculator.get_inner_par_ids(), calculator.scales, strict=True
+        )
+    ]
+    files, yaml = petab_files(petab_problem)
+    scaled = SbmlsimObjective(
+        files,
+        yaml,
+        x_ids=objective.x_ids,
+        x_scales=objective.x_scales,
+        calculator=calculator,
+    )
+    x = np.zeros(problem.dim)
+    linear = problem.objective(x, return_dict=True)[pypesto.C.INNER_PARAMETERS]
+    values = scaled(problem.get_full_vector(x), return_dict=True)[
+        pypesto.C.INNER_PARAMETERS
+    ]
+    expected = [
+        np.log10(value) if scale == "log10" else value
+        for value, scale in zip(linear, calculator.scales, strict=True)
+    ]
+    assert values == pytest.approx(expected, rel=1e-12)
+
+
+def test_hierarchical_optimization(boehm_hierarchical):
+    """The optimizers of pyPESTO return the inner parameters of every start."""
+    import matplotlib.pyplot as plt
+
+    import pypesto.visualize
+
+    fides = pytest.importorskip("fides")
+
+    petab_problem, problem, _ = boehm_hierarchical
+    problem = copy.deepcopy(problem)
+    # starts next to the nominal values, away from the plateaus where the
+    # simulations of an observable are constant
+    x0 = problem.get_reduced_vector(
+        np.asarray(
+            [
+                petab_problem.x_nominal_scaled[petab_problem.x_ids.index(x_id)]
+                for x_id in problem.x_names
+            ]
+        )
+    )
+    rng = np.random.default_rng(0)
+    problem.set_x_guesses(
+        [
+            problem.get_full_vector(
+                np.clip(
+                    x0 + rng.normal(0, 0.2, x0.size), problem.lb, problem.ub
+                )
+            )
+            for _ in range(2)
+        ]
+    )
+    for optimizer in (
+        pypesto.optimize.ScipyOptimizer(
+            method="L-BFGS-B", options={"maxiter": 5}
+        ),
+        pypesto.optimize.FidesOptimizer(
+            hessian_update=fides.BFGS(),
+            options={"maxiter": 5},
+            verbose=logging.ERROR,
+        ),
+    ):
+        result = pypesto.optimize.minimize(
+            problem=problem,
+            optimizer=optimizer,
+            n_starts=2,
+            engine=pypesto.engine.SingleCoreEngine(),
+            progress_bar=False,
+        )
+        for run in result.optimize_result.list:
+            fval0 = problem.objective(problem.get_reduced_vector(run.x0))
+            assert np.isfinite(run.fval) and run.fval < fval0
+            # the inner parameters at the optimum of the start
+            ret = problem.objective(
+                problem.get_reduced_vector(run.x), return_dict=True
+            )
+            # the optimizer evaluates with sensitivities, which take the
+            # steps their error test needs, so the simulations, and the
+            # inner parameters solved from them, agree to the tolerances of
+            # the integrator
+            assert run[pypesto.C.INNER_PARAMETERS] == pytest.approx(
+                ret[pypesto.C.INNER_PARAMETERS], rel=1e-7
+            )
+            assert run.fval == pytest.approx(ret[pypesto.C.FVAL], rel=1e-9)
+    ax = pypesto.visualize.parameters(result, plot_inner_parameters=True)
+    labels = [label.get_text() for label in ax.get_yticklabels()]
+    assert "sd_pSTAT5A_rel" in " ".join(labels)
+    plt.close("all")

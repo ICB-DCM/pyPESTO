@@ -16,6 +16,7 @@ from ...C import (
     FVAL,
     GRAD,
     HESS,
+    INNER_PARAMETERS,
     LIN,
     LOG,
     LOG10,
@@ -24,6 +25,7 @@ from ...C import (
     RES,
     SRES,
     X_NAMES,
+    InnerParameterType,
     ModeType,
 )
 from ..base import ObjectiveBase
@@ -75,6 +77,22 @@ class SbmlsimObjective(ObjectiveBase):
     (e.g. ``piecewise``) and steady states. It gives no sensitivities for
     experiments with algebraic rules or delays: the derivatives of such a
     problem are central differences, with a warning.
+
+    With a ``calculator``, the objective is the one of hierarchical
+    optimization: sbmlsim-core solves the offsets, scalings and sigmas of
+    relative data that the PEtab problem marks in its ``parameterType``
+    column (the inner parameters) in closed form at every evaluation, as the
+    analytical inner solver of pyPESTO does, and the objective takes the
+    other parameters only (the outer parameters). Its value is the negative
+    log-likelihood with the inner parameters at their optimum, and its
+    gradient the one of the envelope theorem. Every evaluation returns the
+    values of the inner parameters at their optimum as
+    ``INNER_PARAMETERS``, in the order of ``calculator.get_inner_par_ids()``
+    and on the scales of the calculator, as the inner solvers of pyPESTO
+    return them; sbmlsim-core solves them on linear scale. sbmlsim-core
+    keeps the inner parameters within the bounds of the parameter table,
+    the sigmas included, whose bounds the analytical inner solver of pyPESTO
+    requires to be ``[0, inf)``.
 
     Copies of the objective (:func:`copy.deepcopy`) share the compiled
     problem, whose evaluations are thread-safe. Pickling (for
@@ -130,6 +148,11 @@ class SbmlsimObjective(ObjectiveBase):
         The tolerances of the integrator. Default to the ones of the
         ``sbmlsim`` extension of the problem, else to the ones of
         sbmlsim-core.
+    calculator:
+        The inner parameters of hierarchical optimization, which makes the
+        objective the one of the outer parameters; they must be the inner
+        parameters which sbmlsim-core solves, and ``x_ids`` must not contain
+        them. See :meth:`SbmlsimInnerCalculator.from_petab_problem`.
     """
 
     def __init__(
@@ -143,6 +166,7 @@ class SbmlsimObjective(ObjectiveBase):
         threads: int = 1,
         relative_tolerance: float | None = None,
         absolute_tolerance: float | None = None,
+        calculator: SbmlsimInnerCalculator | None = None,
     ):
         if sbmlsim_core is None:
             raise ImportError(
@@ -159,6 +183,7 @@ class SbmlsimObjective(ObjectiveBase):
         self.threads = threads
         self.relative_tolerance = relative_tolerance
         self.absolute_tolerance = absolute_tolerance
+        self.calculator = calculator
         # the jacobian the problem was built with, which copies reuse
         self._jacobian_of = jacobian
         self._build()
@@ -183,6 +208,11 @@ class SbmlsimObjective(ObjectiveBase):
             raise ValueError(
                 "The parameters estimated by the PEtab problem are missing "
                 f"from `x_ids`: {sorted(missing)}."
+            )
+        if inner := set(self.fit_problem.inner_parameters) & set(x_ids):
+            raise ValueError(
+                "The inner parameters of hierarchical optimization are no "
+                f"parameters of the objective: {sorted(inner)}."
             )
         self.x_ids = x_ids
         self.x_scales = x_scales
@@ -231,6 +261,7 @@ class SbmlsimObjective(ObjectiveBase):
             self.fit_problem = self.sbmlsim_problem.fit_problem(
                 threads=self.threads,
                 jacobian=jacobian,
+                hierarchical=self.hierarchical,
             )
         except sbmlsim_core.SbmlsimCoreError as err:
             if self._jacobian_of is not None:
@@ -243,10 +274,31 @@ class SbmlsimObjective(ObjectiveBase):
             self.fit_problem = self.sbmlsim_problem.fit_problem(
                 threads=self.threads,
                 jacobian="central_differences",
+                hierarchical=self.hierarchical,
             )
         if self.fit_problem.jacobian_of in JACOBIANS:
             self._jacobian_of = self.fit_problem.jacobian_of
         self.cost_offset = self.sbmlsim_problem.cost_offset
+        # the positions of the inner parameters of sbmlsim-core in the order
+        # of the calculator
+        self._inner_index = None
+        if self.hierarchical:
+            core = self.fit_problem.inner_parameters
+            ids = self.calculator.get_inner_par_ids()
+            if set(core) != set(ids):
+                raise ValueError(
+                    "The inner parameters of the calculator are not the ones "
+                    f"sbmlsim-core solves: {sorted(ids)} instead of "
+                    f"{sorted(core)}."
+                )
+            self._inner_index = np.array(
+                [core.index(x_id) for x_id in ids], dtype=int
+            )
+
+    @property
+    def hierarchical(self) -> bool:
+        """Whether the objective is the one of hierarchical optimization."""
+        return self.calculator is not None
 
     #: Attributes holding the compiled problem, which copies share.
     _NATIVE = ("sbmlsim_problem", "fit_problem")
@@ -289,6 +341,7 @@ class SbmlsimObjective(ObjectiveBase):
         info["threads"] = self.fit_problem.threads
         info["relative_tolerance"] = self.relative_tolerance
         info["absolute_tolerance"] = self.absolute_tolerance
+        info["hierarchical"] = self.hierarchical
         return info
 
     def update_from_problem(
@@ -428,15 +481,54 @@ class SbmlsimObjective(ObjectiveBase):
         Returns
         -------
         The values of every parameter the PEtab problem estimates, by their
-        IDs.
+        IDs, those of the inner parameters of hierarchical optimization at
+        their optimum at ``x``.
         """
         x = np.asarray(x, dtype=float)
-        return {
+        values = {
             x_id: float(unscale(x[i], self.x_scales[i]))
             for x_id, i in zip(
                 self.fit_problem.parameters, self._index, strict=True
             )
         }
+        if self.hierarchical:
+            values.update(
+                zip(
+                    self.fit_problem.inner_parameters,
+                    self.fit_problem.inner_values(
+                        self._to_search(x)[0].tolist()
+                    ),
+                    strict=True,
+                )
+            )
+        return values
+
+    def _inner_values(self, z: np.ndarray) -> np.ndarray:
+        """Get the inner parameters at their optimum at a point.
+
+        Parameters
+        ----------
+        z:
+            The point of the search space of sbmlsim-core, see
+            :meth:`_to_search`.
+
+        Returns
+        -------
+        The values of the inner parameters of hierarchical optimization, in
+        the order of ``calculator.get_inner_par_ids()`` and on the scales
+        ``calculator.get_interpretable_inner_par_scales()``.
+        """
+        values = self.fit_problem.inner_values(np.asarray(z).tolist())
+        return np.array(
+            [
+                scale(value, x_scale)
+                for value, x_scale in zip(
+                    np.asarray(values)[self._inner_index],
+                    self.calculator.get_interpretable_inner_par_scales(),
+                    strict=True,
+                )
+            ]
+        )
 
     def call_unprocessed(
         self,
@@ -467,6 +559,11 @@ class SbmlsimObjective(ObjectiveBase):
             sres_search = out["jacobian"] * dz_dx[np.newaxis, :]
             sres = np.zeros((residuals.size, x.size))
             sres[:, self._index] = sres_search
+
+        if self.hierarchical:
+            # the optimum which the evaluation profiled the residuals over,
+            # which sbmlsim-core remembers
+            ret[INNER_PARAMETERS] = self._inner_values(z)
 
         if mode == MODE_RES:
             if 0 in sensi_orders:
@@ -540,6 +637,9 @@ class SbmlsimObjective(ObjectiveBase):
           :func:`petab_files` removes the priors of the PEtab problem, so
           these are not the priors which pyPESTO adds to the problem (see
           :class:`SbmlsimObjective`).
+
+        The simulation of a hierarchical objective takes the inner parameters
+        at their optimum at ``x``.
         """
         self._check_not_estimated(x)
         values = self.parameter_values(x)
@@ -547,6 +647,178 @@ class SbmlsimObjective(ObjectiveBase):
             [values[x_id] for x_id in self.sbmlsim_problem.parameters],
             simulation_table=simulation_table,
         )
+
+
+class SbmlsimInnerCalculator:
+    """The inner parameters of hierarchical optimization with sbmlsim-core.
+
+    sbmlsim-core solves the inner parameters of a hierarchical
+    :class:`SbmlsimObjective` itself, so this calculator computes nothing.
+    It describes the inner parameters as
+    :class:`pypesto.hierarchical.InnerCalculatorCollector` does, for
+    :class:`pypesto.problem.HierarchicalProblem`,
+    :meth:`pypesto.petab.PetabImporter.create_problem` and the
+    visualization of the inner parameters.
+
+    Parameters
+    ----------
+    inner_parameter_types:
+        The type (offset, scaling or sigma) of every inner parameter by its
+        ID, in the order of the inner parameters.
+    lb, ub:
+        The bounds of the inner parameters on linear scale, which
+        sbmlsim-core keeps them within.
+    scales:
+        The scales of the inner parameters, which their values in the
+        results are on, as for the inner solvers of pyPESTO: sbmlsim-core
+        solves them on linear scale.
+    relative_observable_ids:
+        The IDs of the observables with a scaling or an offset.
+    """
+
+    #: The IDs of semiquantitative observables, which sbmlsim-core does not
+    #: support.
+    semiquant_observable_ids = None
+
+    def __init__(
+        self,
+        inner_parameter_types: Mapping[str, str],
+        lb: Sequence[float],
+        ub: Sequence[float],
+        scales: Sequence[str],
+        relative_observable_ids: Sequence[str] | None = None,
+    ):
+        self.inner_parameter_types = {
+            x_id: InnerParameterType(inner_parameter_type)
+            for x_id, inner_parameter_type in inner_parameter_types.items()
+        }
+        if unsupported := {
+            x_id: str(inner_parameter_type)
+            for x_id, inner_parameter_type in self.inner_parameter_types.items()
+            if inner_parameter_type
+            not in (
+                InnerParameterType.OFFSET,
+                InnerParameterType.SCALING,
+                InnerParameterType.SIGMA,
+            )
+        }:
+            raise ValueError(
+                "sbmlsim-core solves offsets, scalings and sigmas of relative "
+                f"data only, not: {unsupported}."
+            )
+        self.lb = np.asarray(lb, dtype=float)
+        self.ub = np.asarray(ub, dtype=float)
+        self.scales = [str(scale) for scale in scales]
+        n_inner = len(self.inner_parameter_types)
+        if not len(self.lb) == len(self.ub) == len(self.scales) == n_inner:
+            raise ValueError(
+                "The bounds and scales must have one entry per inner "
+                "parameter."
+            )
+        self.relative_observable_ids = (
+            list(relative_observable_ids or []) or None
+        )
+
+    @classmethod
+    def from_petab_problem(
+        cls,
+        petab_problem: v1.Problem | v2.Problem,
+        parameter_scales: Mapping[str, str] | None = None,
+    ) -> SbmlsimInnerCalculator:
+        """Get the inner parameters of a PEtab problem.
+
+        The inner parameters are the estimated parameters which the
+        ``parameterType`` column of the parameter table marks as offset,
+        scaling or sigma.
+
+        Parameters
+        ----------
+        petab_problem:
+            The PEtab v1 or v2 problem.
+        parameter_scales:
+            PEtab v2 only: the scales of the parameters by their IDs, linear
+            for parameters not listed, as in
+            :class:`pypesto.petab.PetabImporter`. For PEtab v1, the scales
+            are the ones of the ``parameterScale`` column.
+        """
+        import petab.v1
+        from petab.v1.C import OBSERVABLE_ID, PARAMETER_SCALE
+
+        from ...hierarchical.petab import (
+            _get_estimated_inner_parameters,
+            validate_measurement_formulae,
+            validate_measurement_formulae_v2,
+        )
+
+        inner_parameters = _get_estimated_inner_parameters(petab_problem)
+        x_ids = list(inner_parameters)
+        lb = dict(zip(petab_problem.x_ids, petab_problem.lb, strict=True))
+        ub = dict(zip(petab_problem.x_ids, petab_problem.ub, strict=True))
+        if isinstance(petab_problem, petab.v1.Problem):
+            parameter_df = petab_problem.parameter_df
+            scales = [
+                parameter_df.loc[x_id, PARAMETER_SCALE] for x_id in x_ids
+            ]
+            measurement_formulae = validate_measurement_formulae(petab_problem)
+            observable_ids = petab_problem.measurement_df[OBSERVABLE_ID]
+        else:
+            scales = [
+                (parameter_scales or {}).get(x_id, LIN) for x_id in x_ids
+            ]
+            measurement_formulae = validate_measurement_formulae_v2(
+                petab_problem, inner_parameters
+            )
+            observable_ids = [
+                measurement.observable_id
+                for measurement in petab_problem.measurements
+            ]
+        relative = (
+            measurement_formulae[InnerParameterType.OFFSET].notna()
+            | measurement_formulae[InnerParameterType.SCALING].notna()
+        )
+        return cls(
+            inner_parameter_types=inner_parameters,
+            lb=[lb[x_id] for x_id in x_ids],
+            ub=[ub[x_id] for x_id in x_ids],
+            scales=scales,
+            relative_observable_ids=list(
+                dict.fromkeys(
+                    observable_id
+                    for observable_id, is_relative in zip(
+                        observable_ids, relative, strict=True
+                    )
+                    if is_relative
+                )
+            ),
+        )
+
+    def get_inner_par_ids(self) -> list[str]:
+        """Get the IDs of the inner parameters."""
+        return list(self.inner_parameter_types)
+
+    def get_interpretable_inner_par_ids(self) -> list[str]:
+        """Get the IDs of the inner parameters, which are all interpretable."""
+        return self.get_inner_par_ids()
+
+    def get_interpretable_inner_par_bounds(
+        self,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Get the bounds of the inner parameters on linear scale."""
+        return self.lb.copy(), self.ub.copy()
+
+    def get_interpretable_inner_par_scales(self) -> list[str]:
+        """Get the scales of the inner parameters."""
+        return list(self.scales)
+
+    def get_inner_par_ids_of_type(
+        self, inner_parameter_type: InnerParameterType
+    ) -> list[str]:
+        """Get the IDs of the inner parameters of a type."""
+        return [
+            x_id
+            for x_id, x_type in self.inner_parameter_types.items()
+            if x_type == inner_parameter_type
+        ]
 
 
 def petab_files(
