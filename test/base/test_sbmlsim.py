@@ -14,6 +14,7 @@ from petab import v2
 
 import pypesto
 import pypesto.petab
+import pypesto.sample
 from pypesto.C import MODE_RES
 from pypesto.objective.sbmlsim import SbmlsimObjective, petab_files
 from pypesto.objective.sbmlsim.sbmlsim import _dlinear
@@ -169,6 +170,8 @@ def test_parameters_which_petab_does_not_estimate(boehm):
         objective(x_full)
     with pytest.raises(ValueError, match="ratio = 0.5"):
         objective.simulate(x_full)
+    with pytest.raises(ValueError, match="ratio = 0.5"):
+        objective.call_batch(np.array([problem.get_full_vector(x), x_full]))
 
 
 def test_gradient_and_residuals(boehm):
@@ -646,3 +649,104 @@ def test_relative_data_without_hierarchical_optimization():
         pypesto.petab.PetabImporter(
             petab_problem, simulator_type="sbmlsim", hierarchical=True
         ).create_problem()
+
+
+class FitProblemSpy:
+    """Counts the evaluations of the compiled problem of sbmlsim-core."""
+
+    def __init__(self, fit_problem):
+        self._fit_problem = fit_problem
+        self.n_evaluate = 0
+        self.batch_sizes = []
+
+    def __getattr__(self, name):
+        return getattr(self._fit_problem, name)
+
+    def evaluate(self, *args, **kwargs):
+        self.n_evaluate += 1
+        return self._fit_problem.evaluate(*args, **kwargs)
+
+    def evaluate_many(self, points, *args, **kwargs):
+        self.batch_sizes.append(len(points))
+        return self._fit_problem.evaluate_many(points, *args, **kwargs)
+
+
+def test_batch():
+    """A batch is one evaluation of sbmlsim-core, with failures as inf."""
+    objective = SbmlsimObjective(
+        blowup_files(), "problem.yaml", x_scales=["lin"]
+    )
+    objective.fit_problem = spy = FitProblemSpy(objective.fit_problem)
+    assert objective.has_native_batch
+    # the solution explodes before the last measurement for k = 2 and 1
+    xs = np.array([[0.1], [2.0], [0.05], [1.0]])
+
+    fvals = objective.call_batch(xs)
+    assert spy.batch_sizes == [4]
+    assert spy.n_evaluate == 0
+    assert np.isinf(fvals[1]) and np.isinf(fvals[3])
+    np.testing.assert_allclose(fvals, [objective(x) for x in xs], rtol=1e-12)
+
+    residuals = objective.call_batch(xs, mode=MODE_RES)
+    assert spy.batch_sizes == [4, 4]
+    assert np.isnan(residuals[1]).all()
+    for res, x in zip(residuals, xs, strict=True):
+        np.testing.assert_allclose(
+            res, objective(x, mode=MODE_RES), rtol=1e-12
+        )
+
+    # derivatives point by point
+    results = objective.call_batch(xs, sensi_orders=(0, 1))
+    assert spy.batch_sizes == [4, 4]
+    for (fval, grad), x in zip(results, xs, strict=True):
+        expected_fval, expected_grad = objective(x, sensi_orders=(0, 1))
+        assert fval == expected_fval
+        np.testing.assert_array_equal(grad, expected_grad)
+
+
+@pytest.mark.parametrize("sampler_type", ["emcee", "parallel_tempering"])
+def test_sampling_with_priors_batches(sampler_type):
+    """Sampling with priors evaluates batches, one per iteration."""
+    objective = SbmlsimObjective(
+        decay_files(), "problem.yaml", x_scales=["log10"]
+    )
+    objective.fit_problem = spy = FitProblemSpy(objective.fit_problem)
+    priors = pypesto.objective.NegLogParameterPriors(
+        [pypesto.objective.get_parameter_prior_dict(0, "normal", [-0.3, 0.5])]
+    )
+    problem = pypesto.Problem(
+        objective=pypesto.objective.AggregatedObjective([objective, priors]),
+        x_priors_defs=priors,
+        lb=[-2],
+        ub=[1],
+        x_names=["k"],
+    )
+    assert problem.objective.has_native_batch
+
+    n_samples = 20
+    np.random.seed(0)
+    if sampler_type == "emcee":
+        sampler = pypesto.sample.EmceeSampler(nwalkers=6)
+        sampler.initialize(problem, np.array([-0.3]))
+    else:
+        sampler = pypesto.sample.ParallelTemperingSampler(
+            internal_sampler=pypesto.sample.MetropolisSampler(
+                options={"std": 0.1}
+            ),
+            betas=[1, 0.1, 0.01],
+            options={"show_progress": False},
+        )
+        sampler.initialize(problem, [np.array([-0.3])] * 3)
+    n_evaluate = spy.n_evaluate
+    sampler.sample(n_samples=n_samples)
+
+    assert spy.n_evaluate == n_evaluate
+    if sampler_type == "emcee":
+        # the initial walkers, then each half of the ensemble per step
+        assert spy.batch_sizes == [6] + [3] * (2 * n_samples)
+    else:
+        # one batch per iteration, of the proposals within the bounds
+        assert 0.9 * n_samples <= len(spy.batch_sizes) <= n_samples
+        assert max(spy.batch_sizes) == 3
+    result = sampler.get_samples()
+    assert np.isfinite(result.trace_neglogpost).all()

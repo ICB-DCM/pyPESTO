@@ -483,6 +483,49 @@ class SbmlsimObjective(ObjectiveBase):
             ret[HESS] = sres.T @ sres
         return ret
 
+    def call_unprocessed_batch(
+        self,
+        xs: np.ndarray,
+        sensi_orders: tuple[int, ...],
+        mode: ModeType,
+        return_dict: bool,
+        **kwargs,
+    ) -> list[dict]:
+        """See :meth:`ObjectiveBase.call_unprocessed_batch`.
+
+        The function values or residuals of all points come from one batch
+        of sbmlsim-core: the simulations of every point run next to each
+        other on its thread pool, with the GIL released. This is how
+        the samplers evaluate the walkers of
+        :class:`pypesto.sample.EmceeSampler` and the proposals of the
+        chains of :class:`pypesto.sample.ParallelTemperingSampler`. A point
+        whose integration fails has an infinite function value and ``nan``
+        residuals, as in :meth:`call_unprocessed`. Derivatives are
+        evaluated point by point.
+        """
+        if set(sensi_orders) != {0}:
+            return super().call_unprocessed_batch(
+                xs, sensi_orders, mode, return_dict, **kwargs
+            )
+        for x in xs:
+            self._check_not_estimated(x)
+        out = self.fit_problem.evaluate_many(
+            [self._to_search(x)[0].tolist() for x in xs]
+        )
+        residuals = np.asarray(out["residuals"], dtype=float)
+        failed = np.asarray(out["failed"], dtype=bool)
+        if mode == MODE_RES:
+            return [
+                self._failure(x.size, sensi_orders, mode)
+                if failed_
+                else {RES: res}
+                for x, res, failed_ in zip(xs, residuals, failed, strict=True)
+            ]
+        fvals = 0.5 * np.einsum("ij,ij->i", residuals, residuals)
+        fvals -= self.cost_offset
+        fvals[failed] = np.inf
+        return [{FVAL: float(fval)} for fval in fvals]
+
     def _failure(
         self, dim: int, sensi_orders: tuple[int, ...], mode: ModeType
     ) -> dict:
