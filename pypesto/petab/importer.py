@@ -475,6 +475,10 @@ class PetabImporter:
             Guesses for the parameter values, shape (g, dim), where g denotes
             the number of guesses. These are used as start points in the
             optimization.
+
+            .. deprecated::
+                Pass explicit starting points via
+                ``pypesto.optimize.minimize(..., startpoints=...)`` instead.
         problem_kwargs:
             Passed to :meth:`pypesto.problem.Problem.__init__`.
         startpoint_kwargs:

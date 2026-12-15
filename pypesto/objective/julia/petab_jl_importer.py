@@ -157,6 +157,10 @@ class PetabJlImporter:
         x_guesses:
             Guesses for the parameter values, shape (g, dim), where g denotes the
             number of guesses. These are used as start points in the optimization.
+
+            .. deprecated::
+                Pass explicit starting points via
+                ``pypesto.optimize.minimize(..., startpoints=...)`` instead.
         lb_init, ub_init:
             The lower and upper bounds for initialization, typically for defining
             search start points.
