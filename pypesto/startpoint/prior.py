@@ -97,8 +97,12 @@ class PriorStartpoints(CheckedStartpoints):
             new_samples = np.zeros((n_resample, n_par))
 
             # Sample from priors where available (the priors of fixed
-            #  parameters are not used)
-            prior_samples_dict = priors.sample(n_samples=n_resample)
+            #  parameters are not used); seeded from the global random state,
+            #  such that `np.random.seed` makes the startpoints reproducible
+            prior_samples_dict = priors.sample(
+                n_samples=n_resample,
+                rng=np.random.randint(2**32, dtype=np.uint32),
+            )
             with_prior = set()
             for param_index, prior_samples in prior_samples_dict.items():
                 position = (

@@ -310,3 +310,17 @@ def test_prior_startpoints_fixed_parameters(x_fixed_index, prior_indices):
         else:
             # uniform on [-10, 10]
             assert xs[:, col].std() > 1.0
+
+
+def test_prior_startpoints_seed():
+    """Prior startpoints are reproducible with `np.random.seed`."""
+    from pypesto.startpoint import PriorStartpoints
+
+    problem = _problem_with_priors_and_fixed_parameter(1, [0, 2])
+    xs = []
+    for _ in range(2):
+        np.random.seed(0)
+        xs.append(
+            PriorStartpoints(use_guesses=False)(n_starts=5, problem=problem)
+        )
+    np.testing.assert_array_equal(xs[0], xs[1])
