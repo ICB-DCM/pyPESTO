@@ -173,8 +173,8 @@ def test_hierarchical_calculator_and_objective():
         problem.objective.amici_solver.set_sensitivity_method(
             SensitivityMethod.adjoint
         )
-        problem.objective.amici_solver.set_absolute_tolerance(1e-8)
-        problem.objective.amici_solver.set_relative_tolerance(1e-8)
+        problem.objective.amici_solver.set_absolute_tolerance(1e-12)
+        problem.objective.amici_solver.set_relative_tolerance(1e-12)
         problems[flag] = problem
 
     def calculate(problem, x_dct):
