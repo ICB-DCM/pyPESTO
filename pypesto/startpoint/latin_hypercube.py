@@ -92,12 +92,13 @@ class LatinHypercubeStartpoints(CheckedStartpoints):
         check_fval: bool = False,
         check_grad: bool = False,
         smooth: bool = True,
+        max_resamples: int = 1000,
     ):
         """Initialize.
 
         Parameters
         ----------
-        use_guesses, check_fval, check_grad:
+        use_guesses, check_fval, check_grad, max_resamples:
             As in CheckedStartpoints.
         smooth:
             Whether a (uniformly chosen) random starting point within the
@@ -108,6 +109,7 @@ class LatinHypercubeStartpoints(CheckedStartpoints):
             use_guesses=use_guesses,
             check_fval=check_fval,
             check_grad=check_grad,
+            max_resamples=max_resamples,
         )
         self.smooth: bool = smooth
 

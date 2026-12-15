@@ -24,6 +24,7 @@ class PriorStartpoints(CheckedStartpoints):
         use_guesses: bool = True,
         check_fval: bool = False,
         check_grad: bool = False,
+        max_resamples: int = 1000,
     ):
         """Initialize.
 
@@ -37,11 +38,15 @@ class PriorStartpoints(CheckedStartpoints):
         check_grad:
             Whether to check gradients at the startpoint, and resample
             if not finite.
+        max_resamples:
+            Maximum number of resamples per startpoint before raising an
+            error, if ``check_fval`` or ``check_grad`` keep failing.
         """
         super().__init__(
             use_guesses=use_guesses,
             check_fval=check_fval,
             check_grad=check_grad,
+            max_resamples=max_resamples,
         )
 
     def sample(
