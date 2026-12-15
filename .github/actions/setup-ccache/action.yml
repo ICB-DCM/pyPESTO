@@ -1,0 +1,43 @@
+name: Set up ccache
+description: >
+  Set up and cache ccache, and configure CMake to use it
+  (AMICI extension and model compilation)
+inputs:
+  key:
+    description: >
+      Cache key, e.g. job name and Python version
+      (OS, runner image and architecture are appended)
+    required: true
+runs:
+  using: composite
+  steps:
+    # runner image (e.g. ubuntu24, ubuntu26): system headers and compilers
+    # differ between images
+    - name: Get runner image
+      id: image
+      shell: bash
+      run: echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+
+    - name: Set up ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: "${{ inputs.key }}-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ runner.arch }}"
+        restore-keys: "${{ inputs.key }}-${{ runner.os }}-${{ steps.image.outputs.image }}-${{ runner.arch }}"
+        max-size: 500M
+        verbose: 2
+        # merge_group caches can't be restored by any other run
+        save: ${{ github.event_name != 'merge_group' }}
+
+    # Variables need to be passed through tox, see `passenv` in tox.ini.
+    - name: Set ccache environment variables
+      shell: bash
+      run: |
+        echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+        echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+        echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+        # Models and AMICI source builds happen in randomly named
+        # directories, under the temporary directory (on macOS, /var is a
+        # symlink to /private/var) or under the workspace
+        # (e.g. `PetabImporter` uses `amici_models/<random>`).
+        echo "CCACHE_BASEDIR=$(python3 -c 'import os, tempfile; d = tempfile.gettempdir(); print(":".join(dict.fromkeys([d, os.path.realpath(d), os.environ["GITHUB_WORKSPACE"]])))')" >> "$GITHUB_ENV"
+        echo "CCACHE_NOHASHDIR=1" >> "$GITHUB_ENV"
