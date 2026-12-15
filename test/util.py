@@ -10,6 +10,7 @@ import scipy.optimize as so
 from autograd import jacobian
 
 import pypesto
+from pypesto.C import FVAL, GRAD, MODE_FUN
 
 try:
     import amici
@@ -332,3 +333,60 @@ def load_amici_objective(example_name):
     edata = asd.ExpData(rdata, 0.05, 0.0)
 
     return (pypesto.AmiciObjective(model, solver, [edata], 2), model)
+
+
+class BatchCounter:
+    """Records the evaluations of a :class:`BatchObjective`.
+
+    Shared by deep copies of the objective, e.g. those of the chains of a
+    parallel tempering sampler.
+    """
+
+    def __init__(self):
+        self.batches: list[np.ndarray] = []
+        self.n_single: int = 0
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+class BatchObjective(pypesto.ObjectiveBase):
+    """Gaussian negative log-likelihood, evaluating batches natively.
+
+    The negative log-density of independent normal distributions with means
+    ``mu`` and standard deviation ``sigma``, with gradient. Records each
+    batch and counts the single evaluations in :attr:`counter`.
+    """
+
+    def __init__(self, mu, sigma: float = 1.0, x_names=None):
+        super().__init__(x_names=x_names)
+        self.mu = np.asarray(mu, dtype=float)
+        self.sigma = sigma
+        self.counter = BatchCounter()
+
+    def check_mode(self, mode) -> bool:
+        return mode == MODE_FUN
+
+    def check_sensi_orders(self, sensi_orders, mode) -> bool:
+        return mode == MODE_FUN and set(sensi_orders) <= {0, 1}
+
+    def _evaluate(self, x, sensi_orders) -> dict:
+        r = (np.asarray(x) - self.mu) / self.sigma
+        result = {}
+        if 0 in sensi_orders:
+            result[FVAL] = float(
+                0.5 * r @ r + len(r) * np.log(np.sqrt(2 * np.pi) * self.sigma)
+            )
+        if 1 in sensi_orders:
+            result[GRAD] = r / self.sigma
+        return result
+
+    def call_unprocessed(self, x, sensi_orders, mode, return_dict, **kwargs):
+        self.counter.n_single += 1
+        return self._evaluate(x, sensi_orders)
+
+    def call_unprocessed_batch(
+        self, xs, sensi_orders, mode, return_dict, **kwargs
+    ):
+        self.counter.batches.append(np.array(xs))
+        return [self._evaluate(x, sensi_orders) for x in xs]
