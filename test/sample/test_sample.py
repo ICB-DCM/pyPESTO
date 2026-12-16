@@ -866,3 +866,87 @@ def test_bridge_sampling():
         problem, result.optimize_result.x[0]
     )
     assert np.isclose(bridge_log_evidence, laplace, atol=tol)
+
+
+def test_bridge_sampling_non_gaussian_exact_evidence():
+    """Bridge sampling should recover exact log evidence for non-Gaussian posteriors."""
+    from scipy import stats
+
+    from pypesto.result import McmcPtResult, Result
+
+    rng = np.random.default_rng(42)
+
+    # 1D truncated Exponential(1) on [0, 10] with Uniform(0, 10) prior
+    true_log_z_1d = float(np.log((1.0 - np.exp(-10.0)) / 10.0))
+    u = rng.uniform(0.0, 1.0 - np.exp(-10.0), size=4000)
+    samples_1d = (-np.log(1.0 - u)).reshape(1, -1, 1)
+
+    obj_1d = Objective(fun=lambda x: float(x[0]))
+    prior_1d = NegLogParameterPriors(
+        [
+            {
+                "index": 0,
+                "density_fun": lambda x: (
+                    -np.log(10.0) if 0.0 <= x <= 10.0 else -np.inf
+                ),
+                "density_dx": lambda x: 0.0,
+                "density_ddx": lambda x: 0.0,
+            }
+        ]
+    )
+    prob_1d = pypesto.Problem(
+        objective=AggregatedObjective([obj_1d, prior_1d]),
+        lb=[0.0],
+        ub=[10.0],
+    )
+    res_1d = Result(problem=prob_1d)
+    res_1d.sample_result = McmcPtResult(
+        trace_x=samples_1d,
+        trace_neglogpost=samples_1d[:, :, 0] + np.log(10.0),
+        trace_neglogprior=np.full((1, 4000), np.log(10.0)),
+        betas=np.array([1.0]),
+        burn_in=0,
+    )
+    np.random.seed(0)
+    est_1d = sample.evidence.bridge_sampling_log_evidence(
+        res_1d, initial_guess_log_evidence=0.0
+    )
+    assert np.isclose(est_1d, true_log_z_1d, atol=0.05)
+
+    # 5D independent Student-t(df=4) posterior with known log evidence
+    d = 5
+    true_log_z_5d = -7.5
+    t_dist = stats.t(df=4)
+    samples_5d = t_dist.rvs(size=(1, 4000, d), random_state=42)
+    obj_5d = Objective(
+        fun=lambda x: -(true_log_z_5d + float(np.sum(t_dist.logpdf(x))))
+    )
+    prior_5d = NegLogParameterPriors(
+        [
+            {
+                "index": i,
+                "density_fun": lambda x: 0.0,
+                "density_dx": lambda x: 0.0,
+                "density_ddx": lambda x: 0.0,
+            }
+            for i in range(d)
+        ]
+    )
+    prob_5d = pypesto.Problem(
+        objective=AggregatedObjective([obj_5d, prior_5d]),
+        lb=[-100.0] * d,
+        ub=[100.0] * d,
+    )
+    res_5d = Result(problem=prob_5d)
+    res_5d.sample_result = McmcPtResult(
+        trace_x=samples_5d,
+        trace_neglogpost=np.array([[obj_5d(x) for x in samples_5d[0]]]),
+        trace_neglogprior=np.zeros((1, 4000)),
+        betas=np.array([1.0]),
+        burn_in=0,
+    )
+    np.random.seed(0)
+    est_5d = sample.evidence.bridge_sampling_log_evidence(
+        res_5d, initial_guess_log_evidence=0.0
+    )
+    assert np.isclose(est_5d, true_log_z_5d, atol=0.05)
