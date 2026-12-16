@@ -129,9 +129,9 @@ class OptimizerHistory:
         #  in what is available.
 
         # check if a useful history exists
-        # TODO Y This can be solved prettier
         try:
-            self.history.get_x_trace()
+            if not len(self.history):
+                return
         except NotImplementedError:
             return
 

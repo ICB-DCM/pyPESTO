@@ -66,9 +66,10 @@ def with_h5_file(mode: str):
 
             with h5py.File(self.file, mode) as f:
                 self._f = f
-                ret = fun(self, *args, **kwargs)
-                self._f = None
-                return ret
+                try:
+                    return fun(self, *args, **kwargs)
+                finally:
+                    self._f = None
 
         return wrapper
 
