@@ -25,7 +25,11 @@ from pypesto import (
     ObjectiveBase,
 )
 from pypesto.C import FVAL, GRAD, HESS, RES, SRES, X
-from pypesto.engine import MultiProcessEngine, MultiThreadEngine
+from pypesto.engine import (
+    MultiProcessEngine,
+    MultiThreadEngine,
+    SingleCoreEngine,
+)
 
 from ..util import CRProblem, load_amici_objective, rosen_for_sensi
 
@@ -908,7 +912,12 @@ def test_parallel_history_options_unchanged(tmp_path):
             raise RuntimeError("boom")
 
     with pytest.raises(RuntimeError, match="boom"):
-        _mp_minimize(fn, history_options=options, engine=BoomEngine(n_procs=2))
+        _mp_minimize(
+            fn,
+            history_options=options,
+            engine=BoomEngine(n_procs=2),
+            ids=["a", "b"],
+        )
     assert options.storage_file == fn
 
 
@@ -1000,3 +1009,36 @@ def test_hdf5_history_usable_after_failed_write(tmp_path):
         history.finalize(exitflag=-1)
     assert len(history) == 0
     assert history.n_fval == 0
+
+
+@pytest.mark.parametrize("name", ["h.h5", "h_{id}.h5"])
+@pytest.mark.parametrize("parallel", [False, True])
+def test_rerun_into_history_file_raises_before_run(tmp_path, name, parallel):
+    """Reusing ids of an HDF5 history file raises before any evaluation."""
+    fn = str(tmp_path / name)
+    engine = MultiProcessEngine(n_procs=2) if parallel else SingleCoreEngine()
+    _mp_minimize(fn, engine=engine)
+    before = {p: p.stat().st_mtime_ns for p in tmp_path.iterdir()}
+
+    calls = []
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(
+            fun=lambda x: calls.append(1) or so.rosen(x)
+        ),
+        lb=-2 * np.ones(2),
+        ub=2 * np.ones(2),
+    )
+    options = pypesto.HistoryOptions(trace_record=True, storage_file=fn)
+    with pytest.raises(ValueError, match="already holds"):
+        optimize.minimize(
+            problem,
+            n_starts=2,
+            history_options=options,
+            engine=engine,
+            progress_bar=False,
+            ids=["x", "1"],
+            filename="Auto",
+            overwrite=True,
+        )
+    assert not calls
+    assert {p: p.stat().st_mtime_ns for p in tmp_path.iterdir()} == before
