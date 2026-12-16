@@ -141,6 +141,9 @@ class EmceeSampler(Sampler):
             initialized at points sampled uniformly within the problem bounds.
             If None, the walkers are initialized from the problem's guesses,
             and any remaining ones uniformly within the problem bounds.
+            Start vectors are only checked for a finite objective value (and
+            replaced otherwise) if they and the problem's guesses number fewer
+            than ``nwalkers``.
         """
         import emcee
 
@@ -189,6 +192,11 @@ class EmceeSampler(Sampler):
                     "positions. They are taken from the problem's guesses and "
                     "sampled uniformly within the bounds, so sampling may be "
                     "inefficient."
+                )
+            if len(x0) > self.nwalkers:
+                logger.warning(
+                    f"{len(x0)} start vectors were given for {self.nwalkers} "
+                    f"walkers. Only the first {self.nwalkers} are used."
                 )
             if len(x0) == 1:
                 initial_state = self.get_epsilon_ball_initial_state(
