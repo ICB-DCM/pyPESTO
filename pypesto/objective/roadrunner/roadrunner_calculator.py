@@ -349,15 +349,17 @@ class RoadRunnerCalculator:
             # empty if simulate_per_condition is called without __call__
             for par_id, default in (self._init_defaults or {}).items()
         }
-        # setting init() restores all other parameters to their initial
+        # resetAll() restores all other parameters to their initial
         # values, so init() values go first
-        roadrunner_instance.setValues(
-            {
-                key: value
-                for key, value in init_values.items()
-                if roadrunner_instance[key] != value
-            }
-        )
+        changed = {
+            key: value
+            for key, value in init_values.items()
+            if roadrunner_instance[key] != value
+        }
+        for key, value in changed.items():
+            roadrunner_instance.model[key] = value
+        if changed:
+            roadrunner_instance.resetAll()
         roadrunner_instance.setValues(params)
         roadrunner_instance.reset()
         roadrunner_instance.setValues(states)
