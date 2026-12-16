@@ -7,7 +7,6 @@ from collections.abc import Sequence
 from copy import deepcopy
 from typing import Union
 
-import h5py
 import numpy as np
 import pandas as pd
 
@@ -437,308 +436,55 @@ class OptimizeResult:
             raise ValueError(f"no optimization result with id={ores_id}")
 
 
+class _Unloaded:
+    """Marks a field of a :class:`LazyOptimizerResult` not read yet."""
+
+
 class LazyOptimizerResult(OptimizerResult):
     """
-    A class to handle lazy loading of optimizer results from an HDF5 file.
+    An :class:`OptimizerResult` that reads each field on first access.
 
-    This class extends the OptimizerResult class and overrides methods to
-    load data only when it is accessed, improving memory usage and performance
-    for large datasets.
+    Behaves like a dict with the same keys as an :class:`OptimizerResult`;
+    fields can be read, assigned and iterated over like in an eagerly loaded
+    result.
 
-    Attributes
+    Parameters
     ----------
-    filename : str
-        The path to the HDF5 file containing the optimizer results.
-    group_name : str
-        The name of the group in the HDF5 file where the results are stored.
-    with_history : bool
-        Whether to load the optimization history when accessed.
-    _data : dict
-        A dictionary to store loaded data.
-    _metadata_loaded : bool
-        A flag indicating whether metadata has been loaded.
+    read_field:
+        Called with the name of a field to get its value, at most once per
+        field.
     """
 
-    def __init__(self, filename, group_name):
-        """
-        Initialize a LazyOptimizerResult instance.
-
-        Parameters
-        ----------
-        filename : str
-            The path to the HDF5 file containing the optimizer results.
-        group_name : str
-            The name of the group in the HDF5 file where the results are stored.
-        with_history : bool
-            Whether to load the optimization history when accessed.
-        """
-        # Initialize parent OptimizerResult (which inherits from dict)
+    def __init__(self, read_field):
         super().__init__()
-        # Store these attributes in __dict__ instead of as dict items
-        # This avoids conflicts with the lazy loading mechanism
-        self.__dict__["filename"] = filename
-        self.__dict__["group_name"] = group_name
-        self.__dict__["_data"] = {}
-
-    def _get_value(self, key):
-        """
-        Get the value of a key.
-
-        Parameters
-        ----------
-        key : str
-            The key to get the value of.
-
-        Returns
-        -------
-        value
-            The value of the key.
-        """
-        _data = self.__dict__["_data"]
-
-        if key not in _data:
-            filename = self.__dict__["filename"]
-            group_name = self.__dict__["group_name"]
-
-            with h5py.File(filename, "r") as f:
-                if key in f[group_name]:
-                    _data[key] = f[f"{group_name}/{key}"][()]
-                elif key in f[group_name].attrs:
-                    _data[key] = f[group_name].attrs[key]
-                else:
-                    raise AttributeError(f"{key} not found in the HDF5 file.")
-        return _data[key]
+        self.__dict__["_read_field"] = read_field
+        dict.update(self, dict.fromkeys(self, _Unloaded))
 
     def __getitem__(self, key):
-        """
-        Enable dictionary-style access to lazy-loaded attributes.
+        value = super().__getitem__(key)
+        if value is _Unloaded:
+            value = self._read_field(key)
+            dict.__setitem__(self, key, value)
+        return value
 
-        Parameters
-        ----------
-        key : str
-            The key to access.
+    # A Python-level ``__iter__`` makes ``dict(self)`` go through
+    # ``__getitem__`` instead of copying the raw values.
+    def __iter__(self):
+        return super().__iter__()
 
-        Returns
-        -------
-        value
-            The value associated with the key.
-        """
-        try:
-            return self._get_value(key)
-        except AttributeError as e:
-            raise KeyError(str(e)) from None
+    def pop(self, key, *args):
+        """Like :meth:`dict.pop`, reading the field if needed."""
+        self.get(key)
+        return super().pop(key, *args)
 
-    @property
-    def id(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("id")
+    def get(self, key, default=None):
+        """Like :meth:`dict.get`, reading the field if needed."""
+        return self[key] if key in self else default
 
-    @property
-    def x(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("x")
+    def items(self):
+        """Like :meth:`dict.items`, reading all fields."""
+        return [(key, self[key]) for key in self]
 
-    @x.setter
-    def x(self, value):
-        """Setter for the x property."""
-        self._data["x"] = value
-
-    @property
-    def fval(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("fval")
-
-    @fval.setter
-    def fval(self, value):
-        """Setter for the fval property."""
-        self._data["fval"] = value
-
-    @property
-    def grad(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("grad")
-
-    @grad.setter
-    def grad(self, value):
-        """Setter for the grad property."""
-        self._data["grad"] = value
-
-    @property
-    def hess(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("hess")
-
-    @hess.setter
-    def hess(self, value):
-        """Setter for the hess property."""
-        self._data["hess"] = value
-
-    @property
-    def res(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("res")
-
-    @res.setter
-    def res(self, value):
-        """Setter for the res property."""
-        self._data["res"] = value
-
-    @property
-    def sres(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("sres")
-
-    @sres.setter
-    def sres(self, value):
-        """Setter for the sres property."""
-        self._data["sres"] = value
-
-    @property
-    def n_fval(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("n_fval")
-
-    @n_fval.setter
-    def n_fval(self, value):
-        """Setter for the n_fval property."""
-        self._data["n_fval"] = value
-
-    @property
-    def n_grad(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("n_grad")
-
-    @n_grad.setter
-    def n_grad(self, value):
-        """Setter for the n_grad property."""
-        self._data["n_grad"] = value
-
-    @property
-    def n_hess(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("n_hess")
-
-    @n_hess.setter
-    def n_hess(self, value):
-        """Setter for the n_hess property."""
-        self._data["n_hess"] = value
-
-    @property
-    def n_res(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("n_res")
-
-    @n_res.setter
-    def n_res(self, value):
-        """Setter for the n_res property."""
-        self._data["n_res"] = value
-
-    @property
-    def n_sres(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("n_sres")
-
-    @n_sres.setter
-    def n_sres(self, value):
-        """Setter for the n_sres property."""
-        self._data["n_sres"] = value
-
-    @property
-    def x0(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("x0")
-
-    @x0.setter
-    def x0(self, value):
-        """Setter for the x0 property."""
-        self._data["x0"] = value
-
-    @property
-    def fval0(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("fval0")
-
-    @fval0.setter
-    def fval0(self, value):
-        """Setter for the fval0 property."""
-        self._data["fval0"] = value
-
-    @property
-    def history(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("history")
-
-    @history.setter
-    def history(self, value):
-        """Setter for the history property."""
-        self._data["history"] = value
-
-    @property
-    def exitflag(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("exitflag")
-
-    @exitflag.setter
-    def exitflag(self, value):
-        """Setter for the exitflag property."""
-        self._data["exitflag"] = value
-
-    @property
-    def time(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("time")
-
-    @time.setter
-    def time(self, value):
-        """Setter for the time property."""
-        self._data["time"] = value
-
-    @property
-    def message(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("message")
-
-    @message.setter
-    def message(self, value):
-        """Setter for the message property."""
-        self._data["message"] = value
-
-    @property
-    def optimizer(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("optimizer")
-
-    @optimizer.setter
-    def optimizer(self, value):
-        """Setter for the optimizer property."""
-        self._data["optimizer"] = value
-
-    @property
-    def free_indices(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("free_indices")
-
-    @free_indices.setter
-    def free_indices(self, value):
-        """Setter for the free_indices property."""
-        self._data["free_indices"] = value
-
-    @property
-    def inner_parameters(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("inner_parameters")
-
-    @inner_parameters.setter
-    def inner_parameters(self, value):
-        """Setter for the inner_parameters property."""
-        self._data["inner_parameters"] = value
-
-    @property
-    def spline_knots(self):
-        """See :class:`OptimizerResult`."""
-        return self._get_value("spline_knots")
-
-    @spline_knots.setter
-    def spline_knots(self, value):
-        """Setter for the spline_knots property."""
-        self._data["spline_knots"] = value
+    def values(self):
+        """Like :meth:`dict.values`, reading all fields."""
+        return [self[key] for key in self]
