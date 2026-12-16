@@ -1,8 +1,10 @@
 """Test the `pypesto.store` module."""
 
 import datetime
+import json
 import os
 import re
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -864,3 +866,94 @@ def test_auto_checks_history_file_before_run(hdf5_file):
             history_options=pypesto.HistoryOptions(storage_file=hdf5_file),
         )
     assert calls == []
+
+
+V08_FILES = Path(__file__).parent / "v08_files"
+V08_EXPECTED = json.loads((V08_FILES / "expected.json").read_text())
+
+V08_LAZY_XFAIL = pytest.mark.xfail(
+    strict=True,
+    raises=KeyError,
+    reason="lazy result cannot find histories in 0.8 files",
+)
+
+
+@pytest.fixture
+def v08_files(tmp_path):
+    """A copy of the 0.8.0 files, so tests never modify the checked-in ones."""
+    shutil.copytree(V08_FILES, tmp_path, dirs_exist_ok=True)
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "lazy", [False, pytest.param(True, marks=V08_LAZY_XFAIL)]
+)
+@pytest.mark.parametrize(
+    ("name", "has_history"),
+    [("result_with_history", True), ("result_without_history", False)],
+)
+def test_read_v08_result(v08_files, name, has_history, lazy):
+    """Read result files written by pyPESTO 0.8.0."""
+    result = read_result(
+        v08_files / f"{name}.h5",
+        optimize=True,
+        profile=True,
+        sample=True,
+        lazy=lazy,
+    )
+
+    for read, exp in zip(
+        result.optimize_result.list, V08_EXPECTED["optimize"], strict=True
+    ):
+        for key, value in exp.items():
+            np.testing.assert_allclose(read[key], value)
+        history = read["history"]
+        if not has_history:
+            assert history is None
+            continue
+        exp_history = V08_EXPECTED["histories"][read["id"]]
+        np.testing.assert_allclose(
+            history.get_x_trace(), exp_history["x_trace"]
+        )
+        np.testing.assert_allclose(
+            history.get_fval_trace(), exp_history["fval_trace"]
+        )
+    prof = result.profile_result.list[0][0]
+    np.testing.assert_allclose(
+        prof["ratio_path"], V08_EXPECTED["profile_ratio_path"]
+    )
+    np.testing.assert_allclose(prof["x_path"], V08_EXPECTED["profile_x_path"])
+    np.testing.assert_allclose(
+        result.sample_result["trace_x"], V08_EXPECTED["sample_trace_x"]
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["live_history", "from_memory_history", "parallel_history"]
+)
+def test_load_v08_history(v08_files, name):
+    """Load histories from files written by pyPESTO 0.8.0."""
+    for id_, exp in V08_EXPECTED["histories"].items():
+        history = pypesto.Hdf5History.load(id_, v08_files / f"{name}.h5")
+        assert history.n_fval == exp["n_fval"]
+        assert history.n_grad == exp["n_grad"]
+        assert history.exitflag == exp["exitflag"]
+        assert history.message == exp["message"]
+        np.testing.assert_allclose(history.get_x_trace(), exp["x_trace"])
+        np.testing.assert_allclose(history.get_fval_trace(), exp["fval_trace"])
+
+
+@pytest.mark.parametrize(
+    "name", ["live_history", "from_memory_history", "parallel_history"]
+)
+def test_optimization_result_from_v08_history(v08_files, name):
+    """Build a result from the histories of a 0.8.0 history-only file."""
+    expected = V08_EXPECTED["histories"]
+    result = optimization_result_from_history(
+        v08_files / f"{name}.h5", _rosen_problem()
+    )
+    assert {r["id"] for r in result.optimize_result.list} == set(expected)
+    for read in result.optimize_result.list:
+        np.testing.assert_allclose(
+            read["fval"], min(expected[read["id"]]["fval_trace"])
+        )
