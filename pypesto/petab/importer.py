@@ -129,7 +129,6 @@ class PetabImporter:
             scales, and so are the objective's input and its derivatives.
             Inner parameters of hierarchical optimization are always linear.
             For PEtab v1, scales are taken from the ``parameterScale`` column.
-            Requires amici>1.1.0.
         """
         if _is_multi_model(petab_problem) and not hasattr(
             v2.Problem, "split_by_model"
