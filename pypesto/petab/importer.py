@@ -13,6 +13,7 @@ from typing import (
     Any,
 )
 
+import numpy as np
 import pandas as pd
 import petab.v1 as petab
 
@@ -30,6 +31,7 @@ from ..C import (
     ORDINAL_OPTIONS,
     PETAB,
     ROADRUNNER,
+    SBMLSIM,
     SEMIQUANTITATIVE,
     SPLINE_APPROXIMATION_OPTIONS,
 )
@@ -37,6 +39,7 @@ from ..hierarchical.aggregated import AggregatedInnerCalculators
 from ..hierarchical.inner_calculator_collector import InnerCalculatorCollector
 from ..objective import AggregatedObjective, AmiciObjective, ObjectiveBase
 from ..objective.priors import NegLogParameterPriors, get_parameter_prior_dict
+from ..objective.sbmlsim import SbmlsimInnerCalculator
 from ..predict import AmiciPredictor
 from ..problem import HierarchicalProblem, Problem
 from ..result import PredictionResult
@@ -48,6 +51,7 @@ from .objective_creator import (
     ObjectiveCreator,
     PetabSimulatorObjectiveCreator,
     RoadRunnerObjectiveCreator,
+    SbmlsimObjectiveCreator,
 )
 from .util import PetabStartpoints, get_petab_non_quantitative_data_types
 
@@ -110,14 +114,17 @@ class PetabImporter:
             optimization (non-empty `parameterType` column in the PEtab
             parameter table). Required for ordinal, censored and semiquantitative data.
             For PEtab v2 problems, only relative data (scaling/offset/sigma
-            parameters) are supported so far.
+            parameters) are supported so far. With the 'sbmlsim' simulator
+            type, sbmlsim-core solves the inner parameters of relative data
+            for PEtab v1 and v2; other data types are not supported, and
+            ``inner_options`` are not used.
         inner_options:
             Options for the inner problems and solvers.
             If not provided, default options will be used.
         simulator_type:
             The type of simulator to use. Depending on this different kinds
             of objectives will be created. Allowed types are 'amici', 'petab',
-            and 'roadrunner'.
+            'roadrunner' and 'sbmlsim'.
         simulator:
             In case of a ``simulator_type == 'petab'``, the simulator object
             has to be provided. Otherwise, the argument is not used.
@@ -377,11 +384,17 @@ class PetabImporter:
     def _scale(
         self, x_ids: Sequence[str], values: Sequence[float]
     ) -> list[float]:
-        """Scale PEtab v2 parameter values according to `parameter_scales`."""
-        return [
-            petab.scale(value, self.parameter_scales.get(x_id, petab.LIN))
-            for x_id, value in zip(x_ids, values, strict=True)
-        ]
+        """Scale PEtab v2 parameter values according to `parameter_scales`.
+
+        A bound of zero is ``-inf`` on a logarithmic scale, without the
+        warning of the division by zero which ``petab.scale`` gives for
+        ``log`` (and not for ``log10``).
+        """
+        with np.errstate(divide="ignore"):
+            return [
+                petab.scale(value, self.parameter_scales.get(x_id, petab.LIN))
+                for x_id, value in zip(x_ids, values, strict=True)
+            ]
 
     def create_startpoint_method(self, **kwargs) -> StartpointMethod:
         """Create a startpoint method.
@@ -406,17 +419,24 @@ class PetabImporter:
         simulator_type:
             The type of simulator to use. Depending on this different kinds
             of objectives will be created. Allowed types are 'amici', 'petab',
-            and 'roadrunner'.
+            'roadrunner' and 'sbmlsim'.
         simulator:
             In case of a ``simulator_type == 'petab'``, the simulator object
             has to be provided. Otherwise the argument is not used.
 
         """
+        if simulator_type == SBMLSIM:
+            return SbmlsimObjectiveCreator(
+                petab_problem=self.petab_problem,
+                parameter_scales=self.parameter_scales,
+                hierarchical=self._hierarchical,
+            )
+
         if isinstance(self.petab_problem, v2.Problem):
             if simulator_type != AMICI:
                 raise ValueError(
-                    "Only 'amici' simulator type is supported for PEtab v2 "
-                    "problems."
+                    "Only the 'amici' and 'sbmlsim' simulator types are "
+                    "supported for PEtab v2 problems."
                 )
             if _is_multi_model(self.petab_problem):
                 return AmiciPetabV2MultiModelObjectiveCreator(
@@ -517,7 +537,9 @@ class PetabImporter:
         if self._hierarchical:
             if not isinstance(
                 objective.calculator,
-                InnerCalculatorCollector | AggregatedInnerCalculators,
+                InnerCalculatorCollector
+                | AggregatedInnerCalculators
+                | SbmlsimInnerCalculator,
             ):
                 raise AssertionError(
                     f"If hierarchical optimization is enabled, the `calculator` attribute of the `objective` has to be {InnerCalculatorCollector} and not {objective.calculator}."
@@ -635,6 +657,21 @@ class PetabImporter:
             kwargs.pop("simulator_type", self.simulator_type),
             kwargs.pop("simulator", self.simulator),
         )
+        if isinstance(
+            objective_constructor,
+            (
+                PetabSimulatorObjectiveCreator,
+                RoadRunnerObjectiveCreator,
+                SbmlsimObjectiveCreator,
+            ),
+        ):
+            # these creators take none of the arguments of AMICI
+            if model is not None or solver is not None or edatas is not None:
+                raise TypeError(
+                    "`model`, `solver` and `edatas` are arguments of the "
+                    "AMICI objective creators only."
+                )
+            return objective_constructor.create_objective(**kwargs)
         return objective_constructor.create_objective(
             model=model,
             solver=solver,
