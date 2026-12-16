@@ -137,3 +137,30 @@ def test_preeq_guesses():
     # assert that resetting works
     problem.objective.initialize()
     assert obj.steadystate_guesses["fval"] == np.inf
+
+
+def test_apply_steadystate_guess_does_not_mutate_stored_guess():
+    """Applying a guess repeatedly must not drift the stored steady state."""
+    from types import SimpleNamespace
+
+    from pypesto.objective.amici import AmiciObjective
+
+    stored_x_ss = np.array([1.0, 2.0])
+    obj = SimpleNamespace(
+        parameter_mapping=[SimpleNamespace(map_sim_var={"p": "p"})],
+        amici_model=SimpleNamespace(get_free_parameter_ids=lambda: ["p"]),
+        edatas=[SimpleNamespace(plist=[0], x0=None)],
+        steadystate_guesses={
+            "data": {
+                0: {
+                    "x": np.array([0.0]),
+                    "x_ss": stored_x_ss,
+                    "sx_ss": np.array([[0.1, 0.1]]),
+                }
+            }
+        },
+    )
+    for _ in range(2):
+        AmiciObjective.apply_steadystate_guess(obj, 0, {"p": 1.0})
+        np.testing.assert_allclose(obj.edatas[0].x0, [1.1, 2.1])
+    np.testing.assert_array_equal(stored_x_ss, [1.0, 2.0])

@@ -451,6 +451,27 @@ def test_fds(fd_method, fd_delta, fixed):
         assert obj_fd.delta_fun.updates > 1
 
 
+def test_fd_hess_via_grad_uses_delta_grad():
+    """Hessian via FD of the gradient uses `delta_grad`, not `delta_fun`."""
+    obj = pypesto.Objective(
+        fun=lambda x: (float(np.sum(x**4)), 4 * x**3), grad=True
+    )
+    obj_fd = pypesto.FD(
+        obj,
+        grad=False,
+        hess=True,
+        hess_via_fval=False,
+        delta_fun=1e-1,
+        delta_grad=1e-6,
+        method=pypesto.FD.FORWARD,
+    )
+    # Hessian alone, without a prior call that would set up delta_fun
+    hess = obj_fd(np.ones(1), sensi_orders=(2,))
+    # Forward FD of grad = 4x^3 at x=1 with step h gives 12 + 12h + 4h^2:
+    # ~12.000012 with delta_grad, but 13.24 if delta_fun were used.
+    assert np.allclose(hess, [[12.0]], rtol=1e-4)
+
+
 def test_call_unprocessed_return_dict():
     class Objective0(pypesto.objective.ObjectiveBase):
         def call_unprocessed(self, *args, **kwargs):
