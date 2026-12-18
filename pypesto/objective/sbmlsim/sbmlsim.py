@@ -50,10 +50,10 @@ class SbmlsimObjective(ObjectiveBase):
     `sbmlsim-core <https://github.com/matthiaskoenig/sbmlsim-core>`_ reads a
     PEtab v2 problem, compiles its models together with its observables and
     noise formulas to native code and integrates them with CVODE in Rust.
-    Every evaluation of this objective is a single batch of the engine: the
-    simulations of all experiments run in parallel on the thread pool of the
-    engine, with the GIL released, and the value, the gradient and the
-    residuals of a point are read off the same simulations.
+    Every evaluation of this objective is a single batch of the engine, with
+    the GIL released: the value, the gradient and the residuals of a point
+    are read off the same simulations, and with ``threads`` greater than one
+    the simulations of the experiments run in parallel.
 
     The objective is the negative log-likelihood of PEtab, as for
     :class:`pypesto.objective.AmiciObjective`. Priors of the parameter table
@@ -86,10 +86,16 @@ class SbmlsimObjective(ObjectiveBase):
         The path of the YAML file of the problem in ``files``.
     x_ids:
         The parameter IDs of the parameter vector the objective is called
-        with, including fixed parameters. Every parameter that the PEtab
-        problem estimates must be among them; other parameters are held at
-        their nominal values. Defaults to the estimated parameters of the
-        PEtab problem.
+        with. Every parameter that the PEtab problem estimates must be among
+        them. Other entries must be parameters of the PEtab parameter table
+        which the problem does not estimate (``estimate`` false). sbmlsim-core
+        has no sensitivities for them and simulates them at their nominal
+        values. The parameter vector must therefore hold these nominal
+        values, or the objective raises a :class:`ValueError`. In a
+        :class:`pypesto.Problem`, such parameters must stay fixed at their
+        nominal values (see :meth:`update_from_problem`). To vary one of
+        them, estimate it in the PEtab problem. Defaults to the estimated
+        parameters of the PEtab problem.
     x_scales:
         The scale (``'lin'``, ``'log'`` or ``'log10'``) of every entry of
         ``x_ids``. The objective takes the parameters on these scales and
@@ -110,10 +116,11 @@ class SbmlsimObjective(ObjectiveBase):
         sensitivities, and the central differences for a problem whose
         experiments do not carry sensitivities.
     threads:
-        The threads of the thread pool of sbmlsim-core, which run the
-        simulations of the experiments of an evaluation in parallel.
-        Defaults to the number of CPUs; use ``1`` with a
-        :class:`pypesto.engine.MultiProcessEngine` of one process per CPU.
+        The number of threads of sbmlsim-core which run the simulations of
+        the experiments of one evaluation in parallel. Defaults to ``1``.
+        More threads pay off for a problem with many experiments, if the
+        evaluations do not already run in parallel, e.g. in the processes of
+        a :class:`pypesto.engine.MultiProcessEngine`.
     relative_tolerance, absolute_tolerance:
         The tolerances of the integrator. Default to the ones of the
         ``sbmlsim`` extension of the problem, else to the ones of
@@ -128,7 +135,7 @@ class SbmlsimObjective(ObjectiveBase):
         x_scales: Sequence[str] | None = None,
         x_names: Sequence[str] | None = None,
         jacobian: str | None = None,
-        threads: int | None = None,
+        threads: int = 1,
         relative_tolerance: float | None = None,
         absolute_tolerance: float | None = None,
     ):
@@ -166,7 +173,8 @@ class SbmlsimObjective(ObjectiveBase):
             )
         if unknown := set(x_scales) - {LIN, LOG, LOG10}:
             raise ValueError(f"Unknown parameter scales: {sorted(unknown)}.")
-        if missing := set(self.fit_problem.parameters) - set(x_ids):
+        estimated = self.fit_problem.parameters
+        if missing := set(estimated) - set(x_ids):
             raise ValueError(
                 "The parameters estimated by the PEtab problem are missing "
                 f"from `x_ids`: {sorted(missing)}."
@@ -175,9 +183,28 @@ class SbmlsimObjective(ObjectiveBase):
         self.x_scales = x_scales
         # the positions of the parameters of sbmlsim-core in the vector x
         self._index = np.array(
-            [x_ids.index(x_id) for x_id in self.fit_problem.parameters],
+            [x_ids.index(x_id) for x_id in estimated], dtype=int
+        )
+        # the positions of the parameters which the PEtab problem does not
+        # estimate, and their nominal values on linear scale
+        self._not_estimated_index = np.array(
+            [i for i, x_id in enumerate(x_ids) if x_id not in estimated],
             dtype=int,
         )
+        self._not_estimated_nominal = np.array([])
+        if self._not_estimated_index.size:
+            nominal = _nominal_values(self._files, self._yaml)
+            not_estimated_ids = [x_ids[i] for i in self._not_estimated_index]
+            if unknown := [
+                x_id for x_id in not_estimated_ids if x_id not in nominal
+            ]:
+                raise ValueError(
+                    "`x_ids` contains IDs which are not parameters of the "
+                    f"PEtab problem: {unknown}."
+                )
+            self._not_estimated_nominal = np.array(
+                [nominal[x_id] for x_id in not_estimated_ids], dtype=float
+            )
         self._scales_from = [x_scales[i] for i in self._index]
         self._scales_to = list(self.fit_problem.scales)
         self._same_scales = self._scales_from == self._scales_to
@@ -258,6 +285,86 @@ class SbmlsimObjective(ObjectiveBase):
         info["relative_tolerance"] = self.relative_tolerance
         info["absolute_tolerance"] = self.absolute_tolerance
         return info
+
+    def update_from_problem(
+        self,
+        dim_full: int,
+        x_free_indices: Sequence[int],
+        x_fixed_indices: Sequence[int],
+        x_fixed_vals: Sequence[float],
+    ) -> None:
+        """Handle fixed parameters.
+
+        The parameters which the PEtab problem estimates can be fixed at any
+        value, and unfixed again. The other parameters in ``x_ids`` must stay
+        fixed at their nominal values: sbmlsim-core simulates them at these
+        values and has no sensitivities for them. To vary one of them,
+        estimate it in the PEtab problem.
+
+        See :meth:`ObjectiveBase.update_from_problem` for the parameters.
+
+        Raises
+        ------
+        ValueError:
+            If a parameter which the PEtab problem does not estimate is free,
+            or is fixed at a value other than its nominal value.
+        """
+        free_indices = set(x_free_indices)
+        if free := [
+            self.x_ids[i]
+            for i in self._not_estimated_index
+            if i in free_indices
+        ]:
+            raise ValueError(
+                f"The parameters {free} are not estimated in the PEtab "
+                "problem, so the sbmlsim objective cannot vary them and they "
+                "cannot be unfixed. Estimate them in the PEtab problem "
+                "instead."
+            )
+        x_full = np.full(dim_full, np.nan)
+        x_full[list(x_fixed_indices)] = x_fixed_vals
+        self._check_not_estimated(x_full)
+        super().update_from_problem(
+            dim_full=dim_full,
+            x_free_indices=x_free_indices,
+            x_fixed_indices=x_fixed_indices,
+            x_fixed_vals=x_fixed_vals,
+        )
+
+    def _check_not_estimated(self, x: np.ndarray) -> None:
+        """Check the parameters which the PEtab problem does not estimate.
+
+        ``x`` must hold their nominal values, at which sbmlsim-core simulates
+        them.
+        """
+        if not self._not_estimated_index.size:
+            return
+        values = np.array(
+            [
+                _unscale(x[i], self.x_scales[i])
+                for i in self._not_estimated_index
+            ]
+        )
+        differ = ~np.isclose(
+            values, self._not_estimated_nominal, rtol=1e-9, atol=0
+        )
+        if differ.any():
+            details = ", ".join(
+                f"{self.x_ids[i]} = {value:g} (nominal {nominal:g})"
+                for i, value, nominal in zip(
+                    self._not_estimated_index[differ],
+                    values[differ],
+                    self._not_estimated_nominal[differ],
+                    strict=True,
+                )
+            )
+            raise ValueError(
+                "The sbmlsim objective simulates the parameters which the "
+                "PEtab problem does not estimate at their nominal values, "
+                f"but the parameter vector differs from them: {details}. "
+                "Estimate these parameters in the PEtab problem, or change "
+                "their nominal values there."
+            )
 
     def check_mode(self, mode: ModeType) -> bool:
         """See :class:`ObjectiveBase` documentation."""
@@ -342,6 +449,7 @@ class SbmlsimObjective(ObjectiveBase):
         result:
             A dict containing the results.
         """
+        self._check_not_estimated(x)
         z, dz_dx = self._to_search(x)
         jacobian = any(order > 0 for order in sensi_orders)
         out = self.fit_problem.evaluate(z.tolist(), jacobian=jacobian)
@@ -395,23 +503,40 @@ class SbmlsimObjective(ObjectiveBase):
         x: np.ndarray,
         simulation_table: bool = True,
     ) -> dict[str, Any]:
-        """Simulate the PEtab problem at a parameter vector.
+        r"""Simulate the PEtab problem at a parameter vector.
 
         Parameters
         ----------
         x:
             The full parameter vector, on the scales ``x_scales``.
         simulation_table:
-            Whether to include the PEtab simulation table.
+            Whether to include the simulation table of PEtab in the result,
+            under the key ``simulation_table``. This table has the rows of
+            the measurement table of the PEtab problem, with the column
+            ``measurement`` replaced by the column ``simulation``, the
+            simulated value of every measurement. It is a string of
+            tab-separated values, which e.g.
+            ``pandas.read_csv(io.StringIO(table), sep="\t")`` reads. Pass
+            ``False`` to skip it if only the other entries are needed.
 
         Returns
         -------
-        The evaluation of sbmlsim-core: the log-likelihood ``llh``, ``chi2``,
-        the simulated observables ``simulated``, the noise ``sigma`` and the
-        log-likelihood ``log_likelihoods`` of every measurement, the PEtab
-        simulation table as TSV (``simulation_table``) and the failed
-        simulations (``failures``).
+        The evaluation of sbmlsim-core, a dict of:
+
+        * ``llh``: the log-likelihood,
+        * ``chi2``: the sum of the squared, noise-weighted residuals,
+        * ``simulated``, ``sigma``, ``log_likelihoods``: the simulated
+          value, the noise and the log-likelihood of every measurement, in
+          the order of the measurement table,
+        * ``simulation_table``: the simulation table, see above,
+        * ``failures``: the simulations which failed, with their messages,
+        * ``log_prior``, ``log_priors``, ``unnorm_log_posterior``: the
+          log-prior and the unnormalized log-posterior of sbmlsim-core.
+          :func:`petab_files` removes the priors of the PEtab problem, so
+          these are not the priors which pyPESTO adds to the problem (see
+          :class:`SbmlsimObjective`).
         """
+        self._check_not_estimated(x)
         values = self.parameter_values(x)
         return self.sbmlsim_problem.evaluate(
             [values[x_id] for x_id in self.sbmlsim_problem.parameters],
@@ -482,6 +607,19 @@ def petab_files(
             f"Expected one YAML file of the PEtab problem, found {yamls}."
         )
     return files, yamls[0]
+
+
+def _nominal_values(files: Mapping[str, bytes], yaml: str) -> dict[str, float]:
+    """Get the nominal values of the parameters of a PEtab v2 problem."""
+    from petab import v2
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        for name, content in files.items():
+            path = tmp / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        return v2.Problem.from_yaml(tmp / yaml).get_x_nominal_dict()
 
 
 def _unscale(value: float, scale: str) -> float:

@@ -16,6 +16,12 @@ import pypesto
 import pypesto.petab
 from pypesto.C import MODE_RES
 from pypesto.objective.sbmlsim import SbmlsimObjective, petab_files
+from pypesto.objective.sbmlsim.sbmlsim import (
+    _dscale,
+    _dunscale,
+    _scale,
+    _unscale,
+)
 
 sbmlsim_core = pytest.importorskip("sbmlsim_core")
 petabtests = pytest.importorskip("petabtests")
@@ -24,15 +30,6 @@ logger = logging.getLogger(__name__)
 
 RTOL = 1e-10
 ATOL = 1e-12
-
-
-def derivative_of_scale(scale: str, p: float) -> float:
-    """The derivative of a parameter on `scale` in its linear value `p`."""
-    if scale == "log":
-        return 1 / p
-    if scale == "log10":
-        return 1 / (p * np.log(10))
-    return 1.0
 
 
 def sbmlsim_objective(problem: pypesto.Problem) -> SbmlsimObjective:
@@ -104,6 +101,81 @@ def test_nominal_value(boehm):
     assert problem.objective(x) == pytest.approx(138.22199, abs=1e-4)
 
 
+def test_fix_and_unfix_parameters(boehm):
+    """Estimated parameters can be fixed and unfixed in the pyPESTO problem.
+
+    Parameters which the PEtab problem does not estimate are simulated at
+    their nominal values: they must stay fixed at them.
+    """
+    problem, x = boehm
+    problem = copy.deepcopy(problem)
+    fval_nominal, grad_nominal = problem.objective(x, sensi_orders=(0, 1))
+
+    # fix an estimated parameter at another value, and unfix it again
+    index = problem.x_names.index("k_phos")
+    free_index = problem.x_free_indices.index(index)
+    x_other = x.copy()
+    x_other[free_index] += 0.1
+    fval_other, grad_other = problem.objective(x_other, sensi_orders=(0, 1))
+    assert fval_other != pytest.approx(fval_nominal, rel=1e-6)
+
+    problem.fix_parameters(index, x_other[free_index])
+    assert problem.dim == x.size - 1
+    fval, grad = problem.objective(
+        np.delete(x_other, free_index), sensi_orders=(0, 1)
+    )
+    assert fval == pytest.approx(fval_other, rel=1e-12)
+    assert grad == pytest.approx(np.delete(grad_other, free_index), rel=1e-10)
+
+    problem.unfix_parameters(index)
+    assert problem.dim == x.size
+    fval, grad = problem.objective(x, sensi_orders=(0, 1))
+    assert fval == pytest.approx(fval_nominal, rel=1e-12)
+    assert grad == pytest.approx(grad_nominal, rel=1e-10)
+
+    # parameters which the PEtab problem does not estimate may be fixed
+    # again at their nominal values
+    fixed = problem.x_names.index("ratio")
+    assert fixed in problem.x_fixed_indices
+    problem.fix_parameters(fixed, 0.693)
+    fval, _ = problem.objective(x, sensi_orders=(0, 1))
+    assert fval == pytest.approx(fval_nominal, rel=1e-12)
+
+    # but not at other values, and they cannot be unfixed
+    with pytest.raises(ValueError, match=r"ratio = 0.5 \(nominal 0.693\)"):
+        copy.deepcopy(problem).fix_parameters(fixed, 0.5)
+    with pytest.raises(ValueError, match=r"\['ratio'\] are not estimated"):
+        copy.deepcopy(problem).unfix_parameters(fixed)
+
+
+def test_parameters_which_petab_does_not_estimate(boehm):
+    """The full parameter vector holds the nominal values of the parameters
+    which the PEtab problem does not estimate.
+
+    An objective called with the full vector, such as the sbmlsim objective
+    in an aggregated objective with priors, checks this at every call.
+    """
+    problem, x = boehm
+    objective = (
+        pypesto.petab.PetabImporter(
+            petab.Problem.from_yaml(
+                models.get_problem_yaml_path("Boehm_JProteomeRes2014")
+            ),
+            simulator_type="sbmlsim",
+        )
+        .create_objective_creator(simulator_type="sbmlsim")
+        .create_objective(relative_tolerance=RTOL, absolute_tolerance=ATOL)
+    )
+    x_full = problem.get_full_vector(x)
+    assert objective(x_full) == pytest.approx(problem.objective(x), rel=1e-12)
+
+    x_full[problem.x_names.index("ratio")] = 0.5
+    with pytest.raises(ValueError, match="ratio = 0.5"):
+        objective(x_full)
+    with pytest.raises(ValueError, match="ratio = 0.5"):
+        objective.simulate(x_full)
+
+
 def test_gradient_and_residuals(boehm):
     """The derivatives are the ones of the function values."""
     problem, x = boehm
@@ -164,7 +236,7 @@ def test_parameter_scales():
         # back to linear scale by the chain rule
         dx_dp = np.array(
             [
-                derivative_of_scale(scales.get(x_id, "lin"), p)
+                _dscale(p, scales.get(x_id, "lin"))
                 for x_id, p in zip(x_ids, values, strict=True)
             ]
         )
@@ -492,19 +564,14 @@ def test_objective_arguments():
         SbmlsimObjective(
             decay_files(), "problem.yaml", x_ids=["other"], x_scales=["lin"]
         )
+    with pytest.raises(ValueError, match=r"not parameters .*\['other'\]"):
+        SbmlsimObjective(decay_files(), "problem.yaml", x_ids=["k", "other"])
     with pytest.raises(TypeError, match="Expected a PEtab v1 or v2 problem"):
         petab_files("problem.yaml")
 
 
 def test_scales_of_the_search_space():
     """The maps between the scales and their derivatives."""
-    from pypesto.objective.sbmlsim.sbmlsim import (
-        _dscale,
-        _dunscale,
-        _scale,
-        _unscale,
-    )
-
     p, h = 0.3, 1e-6
     for scale in ("lin", "log", "log10"):
         value = _scale(p, scale)
@@ -541,20 +608,14 @@ def test_importer_of_sbmlsim(boehm):
     importer = pypesto.petab.PetabImporter(
         petab_problem, simulator_type="sbmlsim"
     )
-    with pytest.warns(DeprecationWarning, match="has been moved"):
-        objective = importer.create_objective(
-            relative_tolerance=RTOL, absolute_tolerance=ATOL
-        )
+    objective = importer.create_objective_creator(
+        simulator_type="sbmlsim"
+    ).create_objective(relative_tolerance=RTOL, absolute_tolerance=ATOL)
     assert isinstance(objective, SbmlsimObjective)
     problem, x = boehm
     assert objective(problem.get_full_vector(x)) == pytest.approx(
         sbmlsim_objective(problem)(x), rel=1e-12
     )
-    with (
-        pytest.warns(DeprecationWarning),
-        pytest.raises(TypeError, match="AMICI objective creators only"),
-    ):
-        importer.create_objective(model=object())
 
     v2_problem = v2.Problem.from_yaml(
         petabtests.get_case_dir("0001", "sbml", "v2.0.0")
