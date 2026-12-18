@@ -30,7 +30,14 @@ from petab.v1.models.sbml_model import SbmlModel
 from petab.v1.parameter_mapping import ParMappingDictQuadruple
 from petab.v1.simulate import Simulator
 
-from ..C import CENSORED, CONDITION_SEP, LIN, ORDINAL, SEMIQUANTITATIVE
+from ..C import (
+    CENSORED,
+    CONDITION_SEP,
+    LIN,
+    ORDINAL,
+    RELATIVE,
+    SEMIQUANTITATIVE,
+)
 from ..hierarchical.aggregated import AggregatedHierarchicalObjective
 from ..hierarchical.inner_calculator_collector import (
     InnerCalculatorCollector,
@@ -41,6 +48,7 @@ from ..objective import (
     AmiciObjective,
     ObjectiveBase,
     PetabSimulatorObjective,
+    SbmlsimObjective,
 )
 from ..objective.amici import AmiciObjectBuilder
 from ..objective.roadrunner import (
@@ -1297,4 +1305,68 @@ class RoadRunnerObjectiveCreator(ObjectiveCreator):
             calculator=calculator,
             x_names=x_names,
             x_ids=x_names,
+        )
+
+
+class SbmlsimObjectiveCreator(ObjectiveCreator):
+    """ObjectiveCreator for an objective simulated by sbmlsim-core.
+
+    sbmlsim-core reads PEtab v2 problems, with one or several models. A
+    PEtab v1 problem is converted to PEtab v2 first.
+
+    Parameters
+    ----------
+    petab_problem:
+        The PEtab v1 or v2 problem.
+    parameter_scales:
+        PEtab v2 only: the scale of each parameter by its ID, as in
+        :class:`pypesto.petab.PetabImporter`. Parameters not listed are on
+        linear scale. For PEtab v1, the scales are the ones of the
+        ``parameterScale`` column.
+    """
+
+    def __init__(
+        self,
+        petab_problem: petab.Problem | v2.Problem,
+        parameter_scales: dict[str, str] | None = None,
+    ):
+        self.petab_problem = petab_problem
+        self.parameter_scales = parameter_scales or {}
+        if unsupported := get_petab_non_quantitative_data_types(
+            petab_problem
+        ) - {RELATIVE}:
+            raise NotImplementedError(
+                f"Data types {sorted(unsupported)} are not supported by the "
+                "'sbmlsim' simulator type."
+            )
+
+    def create_objective(self, **kwargs) -> SbmlsimObjective:
+        """Create a :class:`pypesto.objective.SbmlsimObjective`.
+
+        Parameters
+        ----------
+        **kwargs:
+            Passed to :class:`pypesto.objective.SbmlsimObjective`, e.g.
+            ``jacobian``, ``threads``, ``relative_tolerance`` and
+            ``absolute_tolerance``.
+        """
+        from ..objective.sbmlsim import petab_files
+
+        x_ids = list(self.petab_problem.x_ids)
+        if isinstance(self.petab_problem, petab.Problem):
+            x_scales = [
+                self.petab_problem.parameter_df.loc[
+                    x_id, petab.PARAMETER_SCALE
+                ]
+                for x_id in x_ids
+            ]
+        else:
+            x_scales = [self.parameter_scales.get(x_id, LIN) for x_id in x_ids]
+        files, yaml = petab_files(self.petab_problem)
+        return SbmlsimObjective(
+            files=files,
+            yaml=yaml,
+            x_ids=x_ids,
+            x_scales=x_scales,
+            **kwargs,
         )
