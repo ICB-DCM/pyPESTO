@@ -3,6 +3,8 @@
 import logging
 
 import basico.petab
+import numpy as np
+import pandas as pd
 import petab.v1 as petab
 import petabtests
 import pytest
@@ -22,6 +24,12 @@ logger = logging.getLogger(__name__)
 )
 def test_petab_case(case, model_type, version):
     """Wrapper for _execute_case for handling test outcomes"""
+    if case in ("0022", "0023"):
+        pytest.skip(
+            "Initial assignment semantics not supported by basico: "
+            "https://github.com/PEtab-dev/petab_test_suite/pull/128, "
+            "https://github.com/PEtab-dev/petab_test_suite/pull/130"
+        )
     # FIXME https://github.com/ICB-DCM/pyPESTO/issues/1583
     if model_type == "sbml" and version == "v1.0.0" and case == "0020":
         pytest.xfail(reason="https://github.com/ICB-DCM/pyPESTO/issues/1583")
@@ -110,3 +118,57 @@ def _execute_case(case, model_type, version):
         )
 
     logger.info(f"Case {version}/{model_type}/{case} passed.")
+
+
+def test_replace_parameters_keeps_other_nominal_values():
+    """Parameters not in `x_names` keep their nominal value."""
+    parameter_df = pd.DataFrame(
+        {
+            petab.PARAMETER_ID: ["k", "sigma"],
+            petab.PARAMETER_SCALE: [petab.LIN, petab.LIN],
+            petab.LOWER_BOUND: [0.0, 0.0],
+            petab.UPPER_BOUND: [10.0, 10.0],
+            petab.NOMINAL_VALUE: [1.0, 0.5],
+            petab.ESTIMATE: [1, 0],
+        }
+    ).set_index(petab.PARAMETER_ID)
+    observable_df = pd.DataFrame(
+        {
+            petab.OBSERVABLE_ID: ["obs"],
+            petab.OBSERVABLE_FORMULA: ["k"],
+            petab.NOISE_FORMULA: ["sigma"],
+        }
+    ).set_index(petab.OBSERVABLE_ID)
+    measurement_df = pd.DataFrame(
+        {
+            petab.OBSERVABLE_ID: ["obs"],
+            petab.SIMULATION_CONDITION_ID: ["c0"],
+            petab.TIME: [1.0],
+            petab.MEASUREMENT: [1.2],
+        }
+    )
+    petab_problem = petab.Problem(
+        parameter_df=parameter_df,
+        observable_df=observable_df,
+        measurement_df=measurement_df,
+    )
+
+    class StubSimulator:
+        def __init__(self, petab_problem):
+            self.petab_problem = petab_problem
+
+        def set_parameters(self, parameters):
+            self.k = parameters["k"]
+
+        def simulate(self, noise, as_measurement):
+            sim_df = self.petab_problem.measurement_df.copy()
+            return sim_df.rename(
+                columns={petab.MEASUREMENT: petab.SIMULATION}
+            ).assign(**{petab.SIMULATION: self.k})
+
+    obj = PetabSimulatorObjective(StubSimulator(petab_problem), x_names=["k"])
+    fval = obj(np.array([2.0]))
+
+    assert petab_problem.parameter_df.loc["sigma", petab.NOMINAL_VALUE] == 0.5
+    assert petab_problem.parameter_df.loc["k", petab.NOMINAL_VALUE] == 2.0
+    assert np.isfinite(fval)

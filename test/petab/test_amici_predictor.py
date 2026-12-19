@@ -446,3 +446,19 @@ def test_petab_prediction():
     )
     assert os.path.exists("deleteme_ensemble.h5")
     os.remove("deleteme_ensemble.h5")
+
+
+@pytest.mark.parametrize("name", ["pred", "pred.csv", "pred.v1.csv"])
+def test_write_to_csv_dotted_directory(tmp_path, name):
+    """Dots in directory names or file stems must not break the output path."""
+    cond = PredictionConditionResult(
+        timepoints=np.array([0.0, 1.0]),
+        output_ids=["y"],
+        output=np.ones((2, 1)),
+    )
+    directory = tmp_path / "out.v1"
+    directory.mkdir()
+
+    PredictionResult(conditions=[cond]).write_to_csv(str(directory / name))
+
+    assert len(list(directory.rglob("*_0.csv"))) == 1

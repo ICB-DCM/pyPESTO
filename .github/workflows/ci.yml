@@ -38,6 +38,11 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
+    - name: Set up ccache
+      uses: ./.github/actions/setup-ccache
+      with:
+        key: ${{ github.job }}-py${{ matrix.python-version }}
+
     - name: Install dependencies
       run: .github/workflows/install_deps.sh amici
 
@@ -67,6 +72,11 @@ jobs:
       uses: ./.github/actions/setup-tox
       with:
         python-version: ${{ matrix.python-version }}
+
+    - name: Set up ccache
+      uses: ./.github/actions/setup-ccache
+      with:
+        key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
       run: .github/workflows/install_deps.sh amici
@@ -143,6 +153,11 @@ jobs:
       uses: ./.github/actions/setup-tox
       with:
         python-version: ${{ matrix.python-version }}
+
+    - name: Set up ccache
+      uses: ./.github/actions/setup-ccache
+      with:
+        key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
       run: .github/workflows/install_deps.sh amici pysb
@@ -243,6 +258,11 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
+    - name: Set up ccache
+      uses: ./.github/actions/setup-ccache
+      with:
+        key: ${{ github.job }}-py${{ matrix.python-version }}
+
     - name: Install dependencies
       run: .github/workflows/install_deps.sh amici
 
@@ -269,6 +289,11 @@ jobs:
       uses: ./.github/actions/setup-tox
       with:
         python-version: ${{ matrix.python-version }}
+
+    - name: Set up ccache
+      uses: ./.github/actions/setup-ccache
+      with:
+        key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
       run: .github/workflows/install_deps.sh amici
@@ -324,6 +349,11 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
+    - name: Set up ccache
+      uses: ./.github/actions/setup-ccache
+      with:
+        key: ${{ github.job }}-py${{ matrix.python-version }}
+
     - name: Install dependencies
       run: .github/workflows/install_deps.sh doc amici
 
@@ -349,6 +379,11 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
+    - name: Set up ccache
+      uses: ./.github/actions/setup-ccache
+      with:
+        key: ${{ github.job }}-py${{ matrix.python-version }}
+
     - name: Install dependencies
       run: .github/workflows/install_deps.sh amici ipopt
 
@@ -370,6 +405,11 @@ jobs:
       uses: ./.github/actions/setup-tox
       with:
         python-version: ${{ matrix.python-version }}
+
+    - name: Set up ccache
+      uses: ./.github/actions/setup-ccache
+      with:
+        key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
       run: .github/workflows/install_deps.sh amici

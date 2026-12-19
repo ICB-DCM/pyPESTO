@@ -26,6 +26,12 @@ logger = logging.getLogger(__name__)
 )
 def test_petab_case(case, model_type, version):
     """Wrapper for _execute_case for handling test outcomes"""
+    if case in ("0022", "0023"):
+        pytest.skip(
+            "Initial assignment semantics not supported by RoadRunner: "
+            "https://github.com/PEtab-dev/petab_test_suite/pull/128, "
+            "https://github.com/PEtab-dev/petab_test_suite/pull/130"
+        )
     try:
         _execute_case_rr(case, model_type, version)
     except Exception as e:
@@ -185,3 +191,20 @@ def test_multiprocessing():
             for fval in result.optimize_result.fval
         ]
     )
+
+
+@pytest.mark.parametrize("scale", ["log", "log10"])
+def test_log_laplace_llh(scale):
+    """Log-Laplace LLH normalises with the measurement, not the simulation."""
+    from scipy.stats import laplace
+
+    from pypesto.objective.roadrunner.roadrunner_calculator import LLH_TYPES
+
+    measurement, simulation, sigma = 2.0, 3.0, 0.5
+    log_fn = {"log": np.log, "log10": np.log10}[scale]
+    # density of m with log_fn(m) ~ Laplace(log_fn(y), sigma), change of variables
+    expected = laplace.logpdf(
+        log_fn(measurement), loc=log_fn(simulation), scale=sigma
+    ) - np.log(measurement * {"log": 1, "log10": np.log(10)}[scale])
+    llh = LLH_TYPES[f"{scale}_laplace"](measurement, simulation, sigma)
+    assert np.isclose(llh, expected)

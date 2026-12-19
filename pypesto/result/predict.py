@@ -206,15 +206,11 @@ class PredictionResult:
             makes sense. Returns a pathlib.Path object of the output.
             """
             # allow entering with names with and without file type endings
-            if "." in output_file:
-                output_path, output_suffix = output_file.split(".")
-            else:
-                output_path = output_file
-                output_suffix = CSV
+            output_path = Path(output_file)
+            output_suffix = output_path.suffix.lstrip(".") or CSV
 
             # parse path and check whether the file exists
-            output_path = Path(output_path)
-            output_path = self._check_existence(output_path)
+            output_path = self._check_existence(output_path.with_suffix(""))
 
             # create
             output_path.mkdir(parents=True, exist_ok=False)

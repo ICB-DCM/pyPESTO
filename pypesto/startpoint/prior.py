@@ -24,24 +24,20 @@ class PriorStartpoints(CheckedStartpoints):
         use_guesses: bool = True,
         check_fval: bool = False,
         check_grad: bool = False,
+        max_resamples: int = 1000,
     ):
         """Initialize.
 
         Parameters
         ----------
-        use_guesses:
-            Whether to use guesses provided in the problem.
-        check_fval:
-            Whether to check function values at the startpoint, and resample
-            if not finite.
-        check_grad:
-            Whether to check gradients at the startpoint, and resample
-            if not finite.
+        use_guesses, check_fval, check_grad, max_resamples:
+            As in :class:`~pypesto.startpoint.CheckedStartpoints`.
         """
         super().__init__(
             use_guesses=use_guesses,
             check_fval=check_fval,
             check_grad=check_grad,
+            max_resamples=max_resamples,
         )
 
     def sample(
