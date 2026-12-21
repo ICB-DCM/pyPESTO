@@ -1,6 +1,6 @@
 """Convenience functions for working with HDF5 files."""
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Mapping
 from numbers import Integral, Number, Real
 
 import h5py
@@ -97,3 +97,47 @@ def write_int_array(
 
     if len(values):
         dset[:] = values
+
+
+def write_group(
+    group: h5py.Group, values: Mapping, write: Callable = write_array
+) -> None:
+    """
+    Write a flat mapping to hdf5.
+
+    Arrays become datasets, ``None`` entries are skipped and everything else
+    becomes an attribute.
+
+    Parameters
+    ----------
+    group:
+        h5py.Group where datasets and attributes should be created
+    values:
+        mapping to write
+    write:
+        function ``write(group, key, array)`` used for the arrays
+    """
+    for key, value in values.items():
+        try:
+            if isinstance(value, np.ndarray):
+                write(group, key, value)
+            elif value is not None:
+                group.attrs[key] = value
+        except Exception as e:
+            raise ValueError(
+                f"Error writing {key} ({value}) to {group}."
+            ) from e
+
+
+def read_group(group: h5py.Group) -> dict:
+    """
+    Read a group written by :func:`write_group` into a dict.
+
+    Parameters
+    ----------
+    group:
+        h5py.Group to read; attributes and datasets become entries
+    """
+    result = dict(group.attrs)
+    result.update({key: dset[()] for key, dset in group.items()})
+    return result
