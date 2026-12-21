@@ -419,10 +419,11 @@ def simulation_to_measurement_df(
     simulation_conditions = petab.get_simulation_conditions(measurement_df)
     meas_dfs = []
     for _, condition_id in simulation_conditions.iterrows():
+        # float: integer measurements would truncate the simulations
         meas_df_cond = measurement_df[
             measurement_df[SIMULATION_CONDITION_ID]
             == condition_id[SIMULATION_CONDITION_ID]
-        ]
+        ].astype({MEASUREMENT: float})
         sim_res = simulations[condition_id[SIMULATION_CONDITION_ID]]
         # in each row, replace the "measurement" with the simulation value
         for index, row in meas_df_cond.iterrows():
