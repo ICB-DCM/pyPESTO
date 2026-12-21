@@ -70,7 +70,8 @@ def minimize(
         Name of the hdf5 file, where the result will be saved. Default is
         None, which deactivates automatic saving. If set to
         ``Auto`` it will automatically generate a file named
-        ``year_month_day_profiling_result.hdf5``.
+        ``YYYY_MM_DD_HH_MM_SS_optimize_result_<random>.h5``,
+        or, if the history file is a single HDF5 file, save into that.
         Optionally a method, see docs for :func:`pypesto.store.auto.autosave`.
     overwrite:
         Whether to overwrite `result/optimization` in the autosave file
@@ -102,6 +103,15 @@ def minimize(
             stacklevel=2,
         )
 
+    # history options
+    if history_options is None:
+        history_options = HistoryOptions()
+    history_options = HistoryOptions.assert_instance(history_options)
+
+    # reuse a single HDF5 history file (HistoryOptions forces "{id}" on CSV)
+    history_file = history_options.storage_file
+    if filename == "Auto" and history_file and "{id}" not in str(history_file):
+        filename = history_file
     check_autosave(filename, OPTIMIZATION, overwrite)
 
     # convert startpoint method to class instance
@@ -111,11 +121,6 @@ def minimize(
     if options is None:
         options = OptimizeOptions()
     options = OptimizeOptions.assert_instance(options)
-
-    # history options
-    if history_options is None:
-        history_options = HistoryOptions()
-    history_options = HistoryOptions.assert_instance(history_options)
 
     # assign startpoints
     startpoints = startpoint_method(
@@ -138,7 +143,6 @@ def minimize(
         engine = SingleCoreEngine()
 
     # change to one hdf5 storage file per start if parallel and if hdf5
-    history_file = history_options.storage_file
     history_requires_postprocessing = preprocess_hdf5_history(
         history_options, engine
     )
@@ -170,9 +174,6 @@ def minimize(
     # sort by best fval
     result.optimize_result.sort()
 
-    # if history file provided, set storage file to that one
-    if filename == "Auto" and history_file is not None:
-        filename = history_file
     autosave(
         filename=filename,
         result=result,
