@@ -16,12 +16,7 @@ import pypesto
 import pypesto.petab
 from pypesto.C import MODE_RES
 from pypesto.objective.sbmlsim import SbmlsimObjective, petab_files
-from pypesto.objective.sbmlsim.sbmlsim import (
-    _dscale,
-    _dunscale,
-    _scale,
-    _unscale,
-)
+from pypesto.objective.sbmlsim.sbmlsim import _dlinear
 
 sbmlsim_core = pytest.importorskip("sbmlsim_core")
 petabtests = pytest.importorskip("petabtests")
@@ -236,7 +231,7 @@ def test_parameter_scales():
         # back to linear scale by the chain rule
         dx_dp = np.array(
             [
-                _dscale(p, scales.get(x_id, "lin"))
+                1 / _dlinear(p, scales.get(x_id, "lin"))
                 for x_id, p in zip(x_ids, values, strict=True)
             ]
         )
@@ -570,17 +565,16 @@ def test_objective_arguments():
         petab_files("problem.yaml")
 
 
-def test_scales_of_the_search_space():
-    """The maps between the scales and their derivatives."""
+def test_derivative_of_the_scales():
+    """The derivative of a linear value with respect to its scaled value."""
     p, h = 0.3, 1e-6
-    for scale in ("lin", "log", "log10"):
-        value = _scale(p, scale)
-        assert _unscale(value, scale) == pytest.approx(p, rel=1e-14)
-        assert _dscale(p, scale) == pytest.approx(
-            (_scale(p + h, scale) - _scale(p - h, scale)) / (2 * h), rel=1e-8
-        )
-        assert _dunscale(value, scale) == pytest.approx(
-            (_unscale(value + h, scale) - _unscale(value - h, scale))
+    for x_scale in ("lin", "log", "log10"):
+        value = petab.scale(p, x_scale)
+        assert _dlinear(p, x_scale) == pytest.approx(
+            (
+                petab.unscale(value + h, x_scale)
+                - petab.unscale(value - h, x_scale)
+            )
             / (2 * h),
             rel=1e-8,
         )

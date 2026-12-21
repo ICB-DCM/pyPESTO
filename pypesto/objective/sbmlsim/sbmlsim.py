@@ -35,6 +35,11 @@ except ImportError:
     sbmlsim_core = None
     sbmlsim_petab = None
 
+try:
+    from petab.v1 import scale, unscale
+except ImportError:
+    scale = unscale = None
+
 if TYPE_CHECKING:
     from petab import v1, v2
 
@@ -165,7 +170,7 @@ class SbmlsimObjective(ObjectiveBase):
         x_ids = [str(x_id) for x_id in x_ids]
         if x_scales is None:
             x_scales = [LIN] * len(x_ids)
-        x_scales = [str(scale) for scale in x_scales]
+        x_scales = [str(x_scale) for x_scale in x_scales]
         if len(x_scales) != len(x_ids):
             raise ValueError(
                 f"`x_scales` has {len(x_scales)} entries for "
@@ -341,7 +346,7 @@ class SbmlsimObjective(ObjectiveBase):
             return
         values = np.array(
             [
-                _unscale(x[i], self.x_scales[i])
+                unscale(x[i], self.x_scales[i])
                 for i in self._not_estimated_index
             ]
         )
@@ -407,9 +412,9 @@ class SbmlsimObjective(ObjectiveBase):
         for k, (value, scale_from, scale_to) in enumerate(
             zip(x, self._scales_from, self._scales_to, strict=True)
         ):
-            p = _unscale(value, scale_from)
-            z[k] = _scale(p, scale_to)
-            dz_dx[k] = _dscale(p, scale_to) * _dunscale(value, scale_from)
+            p = unscale(value, scale_from)
+            z[k] = scale(p, scale_to)
+            dz_dx[k] = _dlinear(p, scale_from) / _dlinear(p, scale_to)
         return z, dz_dx
 
     def parameter_values(self, x: np.ndarray) -> dict[str, float]:
@@ -427,7 +432,7 @@ class SbmlsimObjective(ObjectiveBase):
         """
         x = np.asarray(x, dtype=float)
         return {
-            x_id: _unscale(x[i], self.x_scales[i])
+            x_id: float(unscale(x[i], self.x_scales[i]))
             for x_id, i in zip(
                 self.fit_problem.parameters, self._index, strict=True
             )
@@ -622,37 +627,15 @@ def _nominal_values(files: Mapping[str, bytes], yaml: str) -> dict[str, float]:
         return v2.Problem.from_yaml(tmp / yaml).get_x_nominal_dict()
 
 
-def _unscale(value: float, scale: str) -> float:
-    """Get the linear value of a parameter on a scale."""
-    if scale == LOG10:
-        return 10.0**value
-    if scale == LOG:
-        return float(np.exp(value))
-    return float(value)
+def _dlinear(value: float, x_scale: str) -> float:
+    """Get the derivative of a linear value with respect to its scaled value.
 
-
-def _scale(value: float, scale: str) -> float:
-    """Get the value of a parameter on a scale from its linear value."""
-    if scale == LOG10:
-        return float(np.log10(value))
-    if scale == LOG:
-        return float(np.log(value))
-    return float(value)
-
-
-def _dunscale(value: float, scale: str) -> float:
-    """Get the derivative of the linear value with respect to the scaled."""
-    if scale == LOG10:
-        return 10.0**value * np.log(10.0)
-    if scale == LOG:
-        return float(np.exp(value))
-    return 1.0
-
-
-def _dscale(value: float, scale: str) -> float:
-    """Get the derivative of the scaled value with respect to the linear."""
-    if scale == LOG10:
-        return 1.0 / (value * np.log(10.0))
-    if scale == LOG:
-        return 1.0 / value
+    The derivative is given as a function of the linear ``value``. The
+    derivative of a value on one scale with respect to its value on another
+    is the quotient of the derivatives on the two scales.
+    """
+    if x_scale == LOG10:
+        return value * np.log(10.0)
+    if x_scale == LOG:
+        return value
     return 1.0
