@@ -12,7 +12,7 @@ import numpy as np
 
 from .. import OptimizeResult, OptimizerResult
 from ..C import OPTIMIZATION, PROBLEM, PROFILING, SAMPLING
-from ..result import ProfilerResult, Result, SampleResult
+from ..result import Result, SampleResult
 from .hdf5 import write_array, write_float_array, write_group
 
 logger = logging.getLogger(__name__)
@@ -62,6 +62,94 @@ def check_sections(filename: str | Path, sections: list[str], overwrite: bool):
                 )
 
 
+def _write_problem(f: h5py.File, problem, overwrite: bool = False) -> None:
+    """Write the problem section; an existing one is kept unless overwritten."""
+    if PROBLEM in f and not overwrite:
+        return
+    check_overwrite(f, overwrite, PROBLEM)
+    attrs_to_save = [
+        a
+        for a in dir(problem)
+        if not a.startswith("__")
+        and not callable(getattr(problem, a))
+        and not hasattr(type(problem), a)
+    ]
+
+    problem_grp = f.create_group(PROBLEM)
+    # save the configuration
+    f[f"{PROBLEM}/config"] = str(problem.objective.get_config())
+
+    for problem_attr in attrs_to_save:
+        value = getattr(problem, problem_attr)
+        if isinstance(value, (list, np.ndarray)):
+            value = np.asarray(value)
+            if value.size:
+                write_array(problem_grp, problem_attr, value)
+        elif isinstance(value, (Integral, str)):
+            problem_grp.attrs[problem_attr] = value
+
+
+def _write_optimizer_result(
+    results_grp: h5py.Group, result: OptimizerResult, overwrite: bool = False
+) -> None:
+    """Write an OptimizerResult to the given group."""
+    sub_group_id = result["id"]
+    check_overwrite(results_grp, overwrite, sub_group_id)
+    start_grp = results_grp.require_group(sub_group_id)
+    write_group(start_grp, {k: v for k, v in result.items() if k != "history"})
+
+
+def _write_optimization(
+    f: h5py.File, results: list[OptimizerResult], overwrite: bool = False
+) -> None:
+    """Write the optimization section."""
+    check_overwrite(f, overwrite, OPTIMIZATION)
+    results_grp = f.require_group(OPTIMIZATION).require_group("results")
+    for start in results:
+        _write_optimizer_result(results_grp, start, overwrite)
+
+
+def _write_profiling(
+    f: h5py.File, profiles: list, overwrite: bool = False
+) -> None:
+    """Write the profiling section."""
+    check_overwrite(f, overwrite, PROFILING)
+    profiling_grp = f.require_group(PROFILING)
+
+    for profile_id, profile in enumerate(profiles):
+        profile_grp = profiling_grp.require_group(str(profile_id))
+        for parameter_id, parameter_profile in enumerate(profile):
+            result_grp = profile_grp.require_group(str(parameter_id))
+            if parameter_profile is None:
+                result_grp.attrs["IsNone"] = True
+                continue
+            result_grp.attrs["IsNone"] = False
+            write_group(result_grp, parameter_profile, write_float_array)
+
+
+def _write_sampling(
+    f: h5py.File, sample_result, overwrite: bool = False
+) -> None:
+    """Write the sampling section."""
+    check_overwrite(f, overwrite, SAMPLING)
+    results_grp = f.require_group(f"{SAMPLING}/results")
+
+    write_group(results_grp, sample_result, write_float_array)
+
+
+def _has_sample(result: Result) -> bool:
+    """Whether `result` holds a sampling result, else log a warning."""
+    # SampleResult is only a dummy class created by the Result class
+    # and always indicates the lack of a sampling result.
+    if isinstance(result.sample_result, SampleResult):
+        logger.warning(
+            "Warning: There is no sampling_result, "
+            "which you tried to save to hdf5."
+        )
+        return False
+    return True
+
+
 class ProblemHDF5Writer:
     """
     Writer of the HDF5 problem files.
@@ -92,29 +180,7 @@ class ProblemHDF5Writer:
                 os.makedirs(basedir, exist_ok=True)
 
         with h5py.File(self.storage_filename, "a") as f:
-            if PROBLEM in f and not overwrite:
-                return
-            check_overwrite(f, overwrite, PROBLEM)
-            attrs_to_save = [
-                a
-                for a in dir(problem)
-                if not a.startswith("__")
-                and not callable(getattr(problem, a))
-                and not hasattr(type(problem), a)
-            ]
-
-            problem_grp = f.create_group(PROBLEM)
-            # save the configuration
-            f[f"{PROBLEM}/config"] = str(problem.objective.get_config())
-
-            for problem_attr in attrs_to_save:
-                value = getattr(problem, problem_attr)
-                if isinstance(value, (list, np.ndarray)):
-                    value = np.asarray(value)
-                    if value.size:
-                        write_array(problem_grp, problem_attr, value)
-                elif isinstance(value, (Integral, str)):
-                    problem_grp.attrs[problem_attr] = value
+            _write_problem(f, problem, overwrite)
 
 
 class OptimizationResultHDF5Writer:
@@ -170,12 +236,7 @@ class OptimizationResultHDF5Writer:
             raise ValueError(f"Unsupported type for `result`: {type(result)}.")
 
         with h5py.File(self.storage_filename, "a") as f:
-            check_overwrite(f, overwrite, OPTIMIZATION)
-            optimization_grp = f.require_group(OPTIMIZATION)
-            results_grp = optimization_grp.require_group("results")
-
-            for start in results:
-                self._do_write_optimizer_result(start, results_grp, overwrite)
+            _write_optimization(f, results, overwrite)
 
     def write_optimizer_result(
         self, result: OptimizerResult, overwrite: bool = False
@@ -192,18 +253,7 @@ class OptimizationResultHDF5Writer:
 
         with h5py.File(self.storage_filename, "a") as f:
             results_grp = f.require_group(f"{OPTIMIZATION}/results")
-            self._do_write_optimizer_result(result, results_grp, overwrite)
-
-    def _do_write_optimizer_result(
-        self, result: OptimizerResult, g: h5py.Group = None, overwrite=False
-    ):
-        """Write an OptimizerResult to the given group."""
-        sub_group_id = result["id"]
-        check_overwrite(g, overwrite, sub_group_id)
-        start_grp = g.require_group(sub_group_id)
-        write_group(
-            start_grp, {k: v for k, v in result.items() if k != "history"}
-        )
+            _write_optimizer_result(results_grp, result, overwrite)
 
 
 class SamplingResultHDF5Writer:
@@ -229,14 +279,7 @@ class SamplingResultHDF5Writer:
 
     def write(self, result: Result, overwrite: bool = False):
         """Write HDF5 sampling file from pyPESTO result object."""
-        # if there is no sample available, log a warning and return
-        # SampleResult is only a dummy class created by the Result class
-        # and always indicates the lack of a sampling result.
-        if isinstance(result.sample_result, SampleResult):
-            logger.warning(
-                "Warning: There is no sampling_result, "
-                "which you tried to save to hdf5."
-            )
+        if not _has_sample(result):
             return
 
         # Create destination directory
@@ -246,10 +289,7 @@ class SamplingResultHDF5Writer:
                 os.makedirs(basedir, exist_ok=True)
 
         with h5py.File(self.storage_filename, "a") as f:
-            check_overwrite(f, overwrite, SAMPLING)
-            results_grp = f.require_group(f"{SAMPLING}/results")
-
-            write_group(results_grp, result.sample_result, write_float_array)
+            _write_sampling(f, result.sample_result, overwrite)
             f.flush()
 
 
@@ -283,32 +323,8 @@ class ProfileResultHDF5Writer:
                 os.makedirs(basedir, exist_ok=True)
 
         with h5py.File(self.storage_filename, "a") as f:
-            check_overwrite(f, overwrite, PROFILING)
-            profiling_grp = f.require_group(PROFILING)
-
-            for profile_id, profile in enumerate(result.profile_result.list):
-                profile_grp = profiling_grp.require_group(str(profile_id))
-                for parameter_id, parameter_profile in enumerate(profile):
-                    result_grp = profile_grp.require_group(str(parameter_id))
-                    self._write_profiler_result(parameter_profile, result_grp)
-
+            _write_profiling(f, result.profile_result.list, overwrite)
             f.flush()
-
-    @staticmethod
-    def _write_profiler_result(
-        parameter_profile: ProfilerResult | None, result_grp: h5py.Group
-    ) -> None:
-        """Write a single ProfilerResult to hdf5.
-
-        Writes a single profile for a single parameter to the provided HDF5 group.
-        """
-        if parameter_profile is None:
-            result_grp.attrs["IsNone"] = True
-            return
-
-        result_grp.attrs["IsNone"] = False
-
-        write_group(result_grp, parameter_profile, write_float_array)
 
 
 def write_result(
@@ -363,21 +379,18 @@ def write_result(
         overwrite,
     )
 
-    if problem:
-        pypesto_problem_writer = ProblemHDF5Writer(filename)
-        pypesto_problem_writer.write(result.problem)
+    sample = sample and _has_sample(result)
 
-    if optimize:
-        pypesto_opt_writer = OptimizationResultHDF5Writer(filename)
-        pypesto_opt_writer.write(result, overwrite=overwrite)
-
-    if profile:
-        pypesto_profile_writer = ProfileResultHDF5Writer(filename)
-        pypesto_profile_writer.write(result, overwrite=overwrite)
-
-    if sample:
-        pypesto_sample_writer = SamplingResultHDF5Writer(filename)
-        pypesto_sample_writer.write(result, overwrite=overwrite)
+    Path(filename).parent.mkdir(parents=True, exist_ok=True)
+    with h5py.File(filename, "a") as f:
+        if problem:
+            _write_problem(f, result.problem)
+        if optimize:
+            _write_optimization(f, result.optimize_result.list, overwrite)
+        if profile:
+            _write_profiling(f, result.profile_result.list, overwrite)
+        if sample:
+            _write_sampling(f, result.sample_result, overwrite)
 
     if hasattr(result, "variational_result"):
         logger.warning(
