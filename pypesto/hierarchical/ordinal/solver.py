@@ -412,7 +412,7 @@ def calculate_dxi_dtheta(
     dd_theta:
         Derivative of vector of interval gap and range.
     """
-    from scipy.sparse import csc_matrix, linalg
+    from scipy.sparse import csc_array, linalg
 
     A = np.block(
         [
@@ -426,7 +426,7 @@ def calculate_dxi_dtheta(
             ],
         ]
     )
-    A_sp = csc_matrix(A)
+    A_sp = csc_array(A)
 
     b = np.block(
         [

@@ -92,13 +92,14 @@ class LatinHypercubeStartpoints(CheckedStartpoints):
         check_fval: bool = False,
         check_grad: bool = False,
         smooth: bool = True,
+        max_resamples: int = 1000,
     ):
         """Initialize.
 
         Parameters
         ----------
-        use_guesses, check_fval, check_grad:
-            As in CheckedStartpoints.
+        use_guesses, check_fval, check_grad, max_resamples:
+            As in :class:`~pypesto.startpoint.CheckedStartpoints`.
         smooth:
             Whether a (uniformly chosen) random starting point within the
             hypercube [i/n_starts, (i+1)/n_starts] should be chosen (True) or
@@ -108,6 +109,7 @@ class LatinHypercubeStartpoints(CheckedStartpoints):
             use_guesses=use_guesses,
             check_fval=check_fval,
             check_grad=check_grad,
+            max_resamples=max_resamples,
         )
         self.smooth: bool = smooth
 

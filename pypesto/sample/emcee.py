@@ -122,7 +122,7 @@ class EmceeSampler(Sampler):
     def initialize(
         self,
         problem: Problem,
-        x0: np.ndarray | list[np.ndarray],
+        x0: np.ndarray | list[np.ndarray] | None,
     ) -> None:
         """Initialize the sampler.
 
@@ -139,6 +139,11 @@ class EmceeSampler(Sampler):
             Alternatively, a set of vectors can be provided, which will be used
             to initialize walkers. In this case, any remaining walkers will be
             initialized at points sampled uniformly within the problem bounds.
+            If None, the walkers are initialized from the problem's guesses,
+            and any remaining ones uniformly within the problem bounds.
+            Start vectors are only checked for a finite objective value (and
+            replaced otherwise) if they and the problem's guesses number fewer
+            than ``nwalkers``.
         """
         import emcee
 
@@ -170,30 +175,50 @@ class EmceeSampler(Sampler):
 
         # assign startpoints
         if self.state is None:
-            if x0.ndim > 1 and len(x0.shape[0]) > 1:
-                logger.warning(
-                    "More than a single vector was provided to initialize the "
-                    "walker positions. If these vectors do not exist in a "
-                    "small ball around a high-probability position (e.g. "
-                    "optimized vector) then sampling may be inefficient (see "
-                    "emcee FAQ: "
-                    "https://emcee.readthedocs.io/en/stable/user/faq/ )."
+            # all given start vectors as rows; none given -> no rows
+            x0 = (
+                np.empty((0, ndim))
+                if x0 is None
+                else np.atleast_2d(np.asarray(x0))
+            )
+            if x0.ndim != 2:
+                raise ValueError(
+                    f"x0 must be a vector or a list of vectors, got an array "
+                    f"of shape {x0.shape}."
                 )
-                #  extract x0
-                x0 = np.asarray(x0)
-                if x0.ndim == 1:
-                    x0 = [x0]
-                x0 = np.array([problem.get_full_vector(x) for x in x0])
+            if len(x0) == 0:
+                logger.warning(
+                    "No start vector was provided to initialize the walker "
+                    "positions. They are taken from the problem's guesses and "
+                    "sampled uniformly within the bounds, so sampling may be "
+                    "inefficient."
+                )
+            if len(x0) > self.nwalkers:
+                logger.warning(
+                    f"{len(x0)} start vectors were given for {self.nwalkers} "
+                    f"walkers. Only the first {self.nwalkers} are used."
+                )
+            if len(x0) == 1:
+                initial_state = self.get_epsilon_ball_initial_state(
+                    center=x0[0],
+                    problem=problem,
+                )
+            else:
+                if len(x0) > 1:
+                    logger.warning(
+                        "More than a single vector was provided to initialize "
+                        "the walker positions. If these vectors do not exist "
+                        "in a small ball around a high-probability position "
+                        "(e.g. optimized vector) then sampling may be "
+                        "inefficient (see emcee FAQ: "
+                        "https://emcee.readthedocs.io/en/stable/user/faq/ )."
+                    )
+                x0 = np.array(
+                    [problem.get_full_vector(x) for x in x0]
+                ).reshape(-1, problem.dim_full)
                 x_guesses_full0 = problem.x_guesses_full
                 #  add x0 to guesses
-                problem.set_x_guesses(
-                    np.vstack(
-                        (
-                            x0,
-                            problem.x_guesses_full,
-                        )
-                    )
-                )
+                problem.set_x_guesses(np.vstack((x0, problem.x_guesses_full)))
                 #  sample start points
                 initial_state = UniformStartpoints(
                     use_guesses=True,
@@ -205,11 +230,6 @@ class EmceeSampler(Sampler):
                 )
                 #  restore original guesses
                 problem.set_x_guesses(x_guesses_full0)
-            else:
-                initial_state = self.get_epsilon_ball_initial_state(
-                    center=x0,
-                    problem=problem,
-                )
 
             self.state = initial_state
 
