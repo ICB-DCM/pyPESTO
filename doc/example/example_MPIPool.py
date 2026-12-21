@@ -12,7 +12,7 @@ import pypesto.optimize as optimize
 
 # you need to manually import the MPIPoolEninge
 from pypesto.engine.mpi_pool import MPIPoolEngine
-from pypesto.store import OptimizationResultHDF5Writer, ProblemHDF5Writer
+from pypesto.store import write_result
 
 
 def setup_rosen_problem(n_starts: int = 2):
@@ -61,7 +61,4 @@ if __name__ == "__main__":
 
     # saving optimization results to hdf5
     file_name = "temp_result.h5"
-    opt_result_writer = OptimizationResultHDF5Writer(file_name)
-    problem_writer = ProblemHDF5Writer(file_name)
-    problem_writer.write(problem)
-    opt_result_writer.write(result)
+    write_result(result, file_name, optimize=True)

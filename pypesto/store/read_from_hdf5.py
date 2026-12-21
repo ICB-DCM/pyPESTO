@@ -17,7 +17,7 @@ from ..result import (
     Result,
     SampleResult,
 )
-from .hdf5 import read_group
+from .hdf5 import read_group, warn_deprecated_class
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +182,8 @@ def _read_sampling(f: h5py.File) -> McmcPtResult | SampleResult:
 
 class ProblemHDF5Reader:
     """
+    Deprecated, use :func:`pypesto.store.read_result` instead. It takes no `objective`: set `result.problem.objective` after reading.
+
     Reader of the HDF5 problem files written by ProblemHDF5Writer.
 
     Attributes
@@ -198,6 +200,7 @@ class ProblemHDF5Reader:
         storage_filename:
             HDF5 problem file name
         """
+        warn_deprecated_class(self, "read_result")
         self.storage_filename = storage_filename
 
     def read(self, objective: ObjectiveBase = None) -> Problem:
@@ -219,6 +222,8 @@ class ProblemHDF5Reader:
 
 class OptimizationResultHDF5Reader:
     """
+    Deprecated, use :func:`pypesto.store.read_result` instead.
+
     Reader of the HDF5 result files written by OptimizationResultHDF5Writer.
 
     Attributes
@@ -252,6 +257,7 @@ class OptimizationResultHDF5Reader:
             which can save memory and time. When `lazy=True`, this parameter
             has no practical effect.
         """
+        warn_deprecated_class(self, "read_result")
         self.storage_filename = storage_filename
         self.results = Result()
         self.lazy = lazy
@@ -269,6 +275,8 @@ class OptimizationResultHDF5Reader:
 
 class SamplingResultHDF5Reader:
     """
+    Deprecated, use :func:`pypesto.store.read_result` instead.
+
     Reader of the HDF5 result files written by SamplingResultHDF5Writer.
 
     Attributes
@@ -285,6 +293,7 @@ class SamplingResultHDF5Reader:
         storage_filename:
             HDF5 result file name
         """
+        warn_deprecated_class(self, "read_result")
         self.storage_filename = storage_filename
         self.results = Result()
 
@@ -298,6 +307,8 @@ class SamplingResultHDF5Reader:
 
 class ProfileResultHDF5Reader:
     """
+    Deprecated, use :func:`pypesto.store.read_result` instead.
+
     Reader of the HDF5 result files written by OptimizationResultHDF5Writer.
 
     Attributes
@@ -315,6 +326,7 @@ class ProfileResultHDF5Reader:
         storage_filename:
             HDF5 result file name
         """
+        warn_deprecated_class(self, "read_result")
         self.storage_filename = storage_filename
         self.results = Result()
 
