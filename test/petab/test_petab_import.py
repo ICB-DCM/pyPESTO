@@ -110,7 +110,10 @@ class PetabImportTest(unittest.TestCase):
                 options={"maxiter": 10}
             )
             problem = importer.create_problem(obj)
-            problem.startpoint_method = importer.create_startpoint_method()
+            # resample startpoints where the gradient can't be computed
+            problem.startpoint_method = importer.create_startpoint_method(
+                check_grad=True
+            )
             result = pypesto.optimize.minimize(
                 problem=problem,
                 optimizer=optimizer,
