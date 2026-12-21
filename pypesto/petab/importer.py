@@ -383,9 +383,7 @@ class PetabImporter:
     ) -> list[float]:
         """Scale PEtab v2 parameter values according to `parameter_scales`.
 
-        A bound of zero is ``-inf`` on a logarithmic scale, without the
-        warning of the division by zero which ``petab.scale`` gives for
-        ``log`` (and not for ``log10``).
+        A bound of zero is ``-inf`` on a logarithmic scale.
         """
         with np.errstate(divide="ignore"):
             return [
