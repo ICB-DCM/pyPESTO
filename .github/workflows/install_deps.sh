@@ -12,35 +12,18 @@ pip install wheel setuptools
 # Used to create local test environments
 pip install tox tox-uv
 
-# Update package lists
-if [ "$(uname)" = "Darwin" ]; then
-  # MacOS
-  :
-else
-  # Linux
-  sudo apt-get update
-fi
-
 # Check arguments
 for par in "$@"; do
   case $par in
     doc)
       # documentation
+      sudo apt-get update
       sudo apt-get install pandoc
-    ;;
-
-    amici)
-      # for amici
-      if [ "$(uname)" = "Darwin" ]; then
-        brew install swig
-      else
-        sudo apt-get install \
-          clang libopenblas-dev swig
-      fi
     ;;
 
     ipopt)
       # for ipopt
+      sudo apt-get update
       sudo apt-get install \
 	build-essential \
         coinor-libipopt-dev \
@@ -62,6 +45,7 @@ for par in "$@"; do
 
     mpi)
       # mpi
+      sudo apt-get update
       sudo apt-get install libopenmpi-dev
     ;;
 
