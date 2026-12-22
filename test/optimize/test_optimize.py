@@ -507,7 +507,8 @@ def test_ipopt_approx_grad():
     )
 
 
-def test_correct_startpoint_usage(optimizer):
+@pytest.mark.parametrize("via", ["startpoints", "x_guesses"])
+def test_correct_startpoint_usage(optimizer, via):
     """
     Test that the startpoint is correctly used in all optimizers.
     """
@@ -520,19 +521,25 @@ def test_correct_startpoint_usage(optimizer):
     if not opt.check_x0_support(np.array([0.1, 0.1])):
         return
 
-    # define a problem with an x_guess
-    problem = CRProblem(x_guesses=[np.array([0.1, 0.1])]).get_problem()
+    x0 = np.array([0.1, 0.1])
+    if via == "x_guesses":
+        problem = CRProblem(x_guesses=[x0]).get_problem()
+        startpoints = None
+    else:
+        problem = CRProblem().get_problem()
+        startpoints = [x0]
 
     # run optimization
     result = optimize.minimize(
         problem=problem,
         optimizer=opt,
         n_starts=1,
+        startpoints=startpoints,
         progress_bar=False,
         history_options=pypesto.HistoryOptions(trace_record=True),
     )
     # check that the startpoint was used
-    assert problem.x_guesses[0] == pytest.approx(
+    assert x0 == pytest.approx(
         result.optimize_result[0].history.get_x_trace(0)
     )
 
