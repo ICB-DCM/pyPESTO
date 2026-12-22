@@ -43,3 +43,10 @@ jobs:
 
     - name: Publish a Python distribution to PyPI
       uses: pypa/gh-action-pypi-publish@release/v1
+
+  docker:
+    needs: deploy
+    uses: ./.github/workflows/publish_docker.yml
+    permissions:
+      contents: read
+      packages: write
