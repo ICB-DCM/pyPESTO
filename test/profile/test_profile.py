@@ -15,6 +15,7 @@ import pypesto.optimize as optimize
 import pypesto.profile as profile
 import pypesto.visualize as visualize
 from pypesto import ObjectiveBase
+from pypesto.profile.profile_next_guess import get_reg_polynomial
 from pypesto.profile.util import (
     precheck_profile_step_size,
     resolve_profile_step_sizes,
@@ -478,6 +479,8 @@ def test_options_valid():
             "default_step_size_relative": 0.03,
             "max_step_size_relative": 0.02,
         },
+        {"correlation_threshold": -0.1},
+        {"correlation_threshold": 1.1},
         {"profile_n_starts": 0},
         {"profile_sampling_sigma": 0},
         {
@@ -678,6 +681,41 @@ def test_profile_multistart_optimize_uses_best_start():
     assert np.allclose(optimizer.calls[-1], startpoint)
     assert np.allclose(result.x, optimizer.calls[1])
     assert result.fval == 0.01
+
+
+def test_reg_polynomial_correlation_filter():
+    """Only parameters correlated with the profiled one are extrapolated."""
+    n_points = 10
+    x_profiled = 1.0 + 0.02 * np.arange(n_points)
+    x_path = np.vstack(
+        [
+            x_profiled,
+            # moves with the profiled parameter
+            2.0 * x_profiled,
+            # jumps around without a trend
+            0.5 + 0.05 * (-1.0) ** np.arange(n_points),
+        ]
+    )
+    current_profile = pypesto.ProfilerResult(
+        x_path=x_path,
+        fval_path=np.zeros(n_points),
+        ratio_path=np.ones(n_points),
+    )
+    problem = pypesto.Problem(
+        objective=pypesto.Objective(fun=lambda x: 0.0),
+        lb=-5 * np.ones(3),
+        ub=5 * np.ones(3),
+    )
+    problem.fix_parameters(0, x_profiled[-1])
+
+    reg_par = get_reg_polynomial(
+        0, current_profile, problem, profile.ProfileOptions()
+    )
+
+    # correlated: first-order regression
+    assert np.allclose(reg_par[1], [2.0, 0.0])
+    # not correlated: zero order, kept at the current value
+    assert np.allclose(reg_par[2], [0.0, x_path[2, -1]])
 
 
 @pytest.mark.parametrize(
