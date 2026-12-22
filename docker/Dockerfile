@@ -2,10 +2,11 @@ FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Europe/Berlin
+ENV PIP_NO_CACHE_DIR=1
 
 RUN apt-get update \
-    && apt-get install -y \
-    cmake \
+    && apt-get install -y --no-install-recommends \
+    ca-certificates \
     g++ \
     git \
     libhdf5-dev \
@@ -13,7 +14,8 @@ RUN apt-get update \
     python-is-python3 \
     python3 \
     python3-dev \
-    python3-venv
+    python3-venv \
+    && rm -rf /var/lib/apt/lists/*
 
 # Keep PATH in sync with `docker/environment`
 RUN python3 -m venv /opt/venv
