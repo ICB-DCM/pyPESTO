@@ -575,20 +575,19 @@ class ScipyOptimizer(Optimizer):
                     "and hess.",
                     stacklevel=2,
                 )
-            if objective.grad is True:
+            if objective.grad is True and method_supports_grad:
 
                 def fun(x):
                     return objective(x, sensi_orders=(0, 1))
 
+                jac = True
             else:
                 fun = objective.get_fval
-            jac = (
-                objective.get_grad
-                if objective.has_grad
-                and method_supports_grad
-                and objective.grad is not True
-                else (True if objective.grad is True else None)
-            )
+                jac = (
+                    objective.get_grad
+                    if objective.has_grad and method_supports_grad
+                    else None
+                )
             hess = (
                 objective.get_hess
                 if objective.has_hess and method_supports_hess
