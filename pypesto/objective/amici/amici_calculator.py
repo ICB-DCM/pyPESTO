@@ -134,7 +134,7 @@ class AmiciCalculator:
                 for r in rdatas
             ):
                 raise RuntimeError(
-                    "Cannot use least squares solver with"
+                    "Cannot use least squares solver with "
                     "parameter dependent sigma! Support can be "
                     "enabled via "
                     "amici_model.set_add_sigma_residuals()."
