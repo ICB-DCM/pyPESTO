@@ -300,6 +300,10 @@ def check_minimize(problem, library, solver, allow_failed_starts=False):
         assert result.optimize_result.list[0]["x"] is not None
         assert result.optimize_result.list[0]["optimizer"] is not None
 
+    if library == "scipy" and solver in ("Nelder-Mead", "Powell", "COBYLA"):
+        # gradient-free, must not request gradients (#1861)
+        assert result.optimize_result.list[0]["n_grad"] == 0
+
 
 def test_trim_results(problem):
     """
