@@ -156,6 +156,12 @@ roadrunner = [
   "python-libsbml>=5.20.2",
 ]
 
+sbmlsim = [
+  "sbmlsim-core>=0.103.0,<0.104",
+  "petab>=0.10.0",
+  "pypesto[petab]",
+]
+
 all_optimizers = [
   "pypesto[ipopt]",
   "pypesto[dlib]",
@@ -196,6 +202,7 @@ doc = [
   "pypesto[petab]",
   "pypesto[jax]",
   "pypesto[roadrunner]",
+  "pypesto[sbmlsim]",
 ]
 
 all = [
@@ -214,6 +221,7 @@ all = [
   "pypesto[select]",
   "pypesto[test]",
   "pypesto[roadrunner]",
+  "pypesto[sbmlsim]",
 ]
 
 [tool.uv.pip]
