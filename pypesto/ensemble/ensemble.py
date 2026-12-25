@@ -859,8 +859,12 @@ class Ensemble:
         The parameters of the ensemble don't need to have the same ordering as
         in the predictor.
         """
-        # create short hands
-        parameter_ids_objective = predictor.amici_objective.x_names
+        # create short hands: a predictor names the entries of its parameter
+        # vectors, e.g. a `SbmlsimPredictor`, else they are the ones of its
+        # AMICI objective
+        parameter_ids_objective = getattr(predictor, "x_names", None)
+        if parameter_ids_objective is None:
+            parameter_ids_objective = predictor.amici_objective.x_names
         parameter_ids_ensemble = list(self.x_names)
         # map, and fill with `default_value` if not found and `default_value`
         # is specified.
@@ -896,7 +900,8 @@ class Ensemble:
         Parameters
         ----------
         predictor:
-            Prediction function, e.g., an AmiciPredictor
+            Prediction function, e.g., an AmiciPredictor or a
+            SbmlsimPredictor
         prediction_id:
             Identifier for the predictions
         sensi_orders:
