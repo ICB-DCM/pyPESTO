@@ -18,8 +18,8 @@ def get_covariance_matrix_parameters(ens: Ensemble) -> np.ndarray:
     covariance_matrix:
         covariance matrix of ensemble parameters
     """
-    # call lowlevel routine using the parameter ensemble
-    return np.cov(ens.x_vectors.transpose())
+    # x_vectors is (n_x, n_vectors); np.cov takes variables as rows
+    return np.atleast_2d(np.cov(ens.x_vectors))
 
 
 def get_covariance_matrix_predictions(
@@ -51,7 +51,7 @@ def get_covariance_matrix_predictions(
     dataset = dataset.reshape(n_samples, -1)
 
     # call lowlevel routine using the prediction ensemble
-    return np.cov(dataset)
+    return np.atleast_2d(np.cov(dataset, rowvar=False))
 
 
 def get_spectral_decomposition_parameters(
