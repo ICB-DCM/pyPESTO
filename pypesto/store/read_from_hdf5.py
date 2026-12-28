@@ -11,6 +11,7 @@ from ..history import Hdf5History
 from ..objective import Objective, ObjectiveBase
 from ..problem import Problem
 from ..result import McmcPtResult, OptimizerResult, ProfilerResult, Result
+from .hdf5 import read_group
 
 logger = logging.getLogger(__name__)
 
@@ -242,12 +243,8 @@ class SamplingResultHDF5Reader:
 
     def read(self) -> Result:
         """Read HDF5 result file and return pyPESTO result object."""
-        sample_result = {}
         with h5py.File(self.storage_filename, "r") as f:
-            for key in f["/sampling/results"]:
-                sample_result[key] = f[f"/sampling/results/{key}"][:]
-            for key in f["/sampling/results"].attrs:
-                sample_result[key] = f["/sampling/results"].attrs[key]
+            sample_result = read_group(f["/sampling/results"])
         try:
             self.results.sample_result = McmcPtResult(**sample_result)
         except TypeError:
