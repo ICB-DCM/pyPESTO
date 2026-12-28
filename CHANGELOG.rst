@@ -36,6 +36,7 @@ Unreleased
 
 - Fix saving optimization, profiling and sampling results into the same HDF5 file; autosave raises before the run if the file already holds that result (#NNNN)
 - Fix auto-generated result filenames (month before day) and ``filename="Auto"`` with CSV or ``{id}`` history files (#NNNN)
+- Fix parallel optimization with an HDF5 history: copy the per-start files into the combined file instead of linking them, keep its other content and leave ``HistoryOptions`` unchanged (#NNNN)
 
 0.8.0 (2026-10-30)
 ------------------
