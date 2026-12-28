@@ -6,6 +6,7 @@ Package-wide utilities.
 
 """
 
+import os
 from collections.abc import Callable, Sequence
 from numbers import Number
 from operator import itemgetter
@@ -320,3 +321,6 @@ def tqdm(*args, enable: bool = None, **kwargs):
     if disable is not None:
         kwargs["disable"] = disable
     return _tqdm(*args, **kwargs)
+
+
+_PYPESTO_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
