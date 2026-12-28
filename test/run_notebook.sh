@@ -31,6 +31,7 @@ nbs_1=(
   'semiquantitative_data.ipynb'
   'getting_started.ipynb'
   'roadrunner.ipynb'
+  'sbmlsim.ipynb'
   'gradient_check.ipynb'
   'example_amici_splines_swameye/example_amici_splines_Swameye2003.ipynb'
 )
