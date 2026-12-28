@@ -84,14 +84,51 @@ def preprocess_hdf5_history(
     return True
 
 
+def check_hdf5_history_ids_unused(
+    history_options: HistoryOptions,
+    engine: Engine,
+    ids: Iterable[str],
+) -> None:
+    """Raise if an HDF5 history file already holds a history of one of `ids`.
+
+    With parallelization the per-start files are created later, so the
+    combined file is checked.
+
+    Parameters
+    ----------
+    history_options:
+        The HistoryOptions used in the optimization.
+    engine:
+        The Engine which is used in the optimization.
+    ids:
+        The ids of the starts.
+    """
+    storage_file = history_options.storage_file
+    if storage_file is None or (
+        Path(storage_file).suffix[1:] not in C.SUFFIXES_HDF5
+    ):
+        return
+    parallel = not isinstance(engine, SingleCoreEngine)
+    for id_ in ids:
+        file = Path(storage_file.replace("{id}", "" if parallel else str(id_)))
+        if not (file.is_file() and h5py.is_hdf5(file)):
+            continue
+        with h5py.File(file, "r") as f:
+            if f"history/{id_}" in f:
+                raise ValueError(
+                    f"The history file {file} already holds a history for "
+                    f"id {id_}. Use other ids or another storage file."
+                )
+
+
 def postprocess_hdf5_history(
     ret: list[OptimizerResult],
     storage_file: str,
 ) -> None:
     """Copy the per-start history files into `storage_file`.
 
-    Other content of `storage_file` is kept; histories with the same id are
-    replaced. On failure the per-start files are kept and a warning is logged.
+    Other content of `storage_file` is kept. On failure the per-start files
+    are kept and a warning is logged.
 
     Parameters
     ----------
@@ -114,7 +151,6 @@ def postprocess_hdf5_history(
                     # start failed before its first evaluation
                     if f"history/{h.id}" not in part:
                         continue
-                    history_group.pop(str(h.id), None)
                     part.copy(f"history/{h.id}", history_group, name=str(h.id))
         # read back through the regular reader
         for h in histories:

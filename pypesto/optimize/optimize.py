@@ -16,6 +16,7 @@ from .task import OptimizerTask
 from .util import (
     assign_ids,
     bound_n_starts_from_env,
+    check_hdf5_history_ids_unused,
     postprocess_hdf5_history,
     preprocess_hdf5_history,
 )
@@ -126,12 +127,6 @@ def minimize(
         options = OptimizeOptions()
     options = OptimizeOptions.assert_instance(options)
 
-    # assign startpoints
-    startpoints = startpoint_method(
-        n_starts=n_starts,
-        problem=problem,
-    )
-
     ids = assign_ids(
         n_starts=n_starts,
         ids=ids,
@@ -145,6 +140,14 @@ def minimize(
     # engine
     if engine is None:
         engine = SingleCoreEngine()
+
+    check_hdf5_history_ids_unused(history_options, engine, ids)
+
+    # assign startpoints
+    startpoints = startpoint_method(
+        n_starts=n_starts,
+        problem=problem,
+    )
 
     # change to one hdf5 storage file per start if parallel and if hdf5
     history_requires_postprocessing = preprocess_hdf5_history(
