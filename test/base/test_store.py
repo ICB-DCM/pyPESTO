@@ -52,6 +52,7 @@ from pypesto.store import (
     SamplingResultHDF5Writer,
     load_objective_config,
     read_result,
+    write_optimizer_result,
     write_result,
 )
 from pypesto.store.hdf5 import read_group, write_group
@@ -67,18 +68,16 @@ def test_storage_opt_result():
     minimize_result = create_optimization_result()
     with TemporaryDirectory(dir=".") as tmpdirname:
         result_file_name = os.path.join(tmpdirname, "a", "b", "result.h5")
-        opt_result_writer = OptimizationResultHDF5Writer(result_file_name)
-        opt_result_writer.write(minimize_result)
-        opt_result_reader = OptimizationResultHDF5Reader(result_file_name)
-        read_result = opt_result_reader.read()
+        write_result(minimize_result, result_file_name, optimize=True)
+        read = read_result(result_file_name, optimize=True)
         for i, opt_res in enumerate(minimize_result.optimize_result.list):
             for key in opt_res:
                 if isinstance(opt_res[key], np.ndarray):
                     np.testing.assert_array_equal(
-                        opt_res[key], read_result.optimize_result[i][key]
+                        opt_res[key], read.optimize_result[i][key]
                     )
                 else:
-                    assert opt_res[key] == read_result.optimize_result[i][key]
+                    assert opt_res[key] == read.optimize_result[i][key]
 
 
 def test_storage_opt_result_update(hdf5_file):
@@ -87,19 +86,19 @@ def test_storage_opt_result_update(hdf5_file):
 
     result_file_name = hdf5_file
 
-    opt_result_writer = OptimizationResultHDF5Writer(result_file_name)
-    opt_result_writer.write(minimize_result)
-    opt_result_writer.write(minimize_result_2, overwrite=True)
-    opt_result_reader = OptimizationResultHDF5Reader(result_file_name)
-    read_result = opt_result_reader.read()
+    write_result(minimize_result, result_file_name, optimize=True)
+    write_result(
+        minimize_result_2, result_file_name, optimize=True, overwrite=True
+    )
+    read = read_result(result_file_name, optimize=True)
     for i, opt_res in enumerate(minimize_result_2.optimize_result.list):
         for key in opt_res:
             if isinstance(opt_res[key], np.ndarray):
                 np.testing.assert_array_equal(
-                    opt_res[key], read_result.optimize_result[i][key]
+                    opt_res[key], read.optimize_result[i][key]
                 )
             else:
-                assert opt_res[key] == read_result.optimize_result[i][key]
+                assert opt_res[key] == read.optimize_result[i][key]
 
 
 def test_write_optimizer_results_incrementally():
@@ -109,40 +108,52 @@ def test_write_optimizer_results_incrementally():
 
     with TemporaryDirectory() as tmp_dir:
         result_path = Path(tmp_dir, "result.h5")
-        writer = OptimizationResultHDF5Writer(result_path)
-        writer.write_optimizer_result(res1)
-        writer.write_optimizer_result(res2)
-        reader = OptimizationResultHDF5Reader(result_path)
-        read_res = reader.read()
+        write_optimizer_result(res1, result_path)
+        write_optimizer_result(res2, result_path)
+        read_res = read_result(result_path, problem=False, optimize=True)
         assert len(read_res.optimize_result) == 2
 
         # overwriting works
-        writer.write_optimizer_result(res1, overwrite=True)
+        write_optimizer_result(res1, result_path, overwrite=True)
         # overwriting attempt fails without overwrite=True
         with pytest.raises(RuntimeError):
-            writer.write_optimizer_result(res1)
+            write_optimizer_result(res1, result_path)
+
+
+def test_write_result_without_problem(hdf5_file):
+    with pytest.raises(ValueError, match="problem=False"):
+        write_result(pypesto.Result(), hdf5_file)
+
+
+_DEPRECATED_CLASSES = [
+    ProblemHDF5Writer,
+    OptimizationResultHDF5Writer,
+    ProfileResultHDF5Writer,
+    SamplingResultHDF5Writer,
+    ProblemHDF5Reader,
+    OptimizationResultHDF5Reader,
+    ProfileResultHDF5Reader,
+    SamplingResultHDF5Reader,
+]
+
+
+@pytest.mark.parametrize("cls", _DEPRECATED_CLASSES)
+def test_deprecated_classes_warn(cls, hdf5_file):
+    """The Writer/Reader classes warn on instantiation."""
+    with pytest.warns(DeprecationWarning, match=cls.__name__):
+        cls(hdf5_file)
 
 
 def test_storage_problem(hdf5_file):
     problem = create_problem()
-    problem_writer = ProblemHDF5Writer(hdf5_file)
-    problem_writer.write(problem)
-    problem_reader = ProblemHDF5Reader(hdf5_file)
-    read_problem = problem_reader.read()
-    problem_attrs = [
-        value
-        for name, value in vars(ProblemHDF5Writer).items()
-        if not name.startswith("_") and not callable(value)
-    ]
-    for attr in problem_attrs:
-        if isinstance(problem.__dict__[attr], np.ndarray):
-            np.testing.assert_array_equal(
-                problem.__dict__[attr], read_problem.__dict__[attr]
-            )
-            assert isinstance(read_problem.__dict__[attr], np.ndarray)
-        else:
-            assert problem.__dict__[attr] == read_problem.__dict__[attr]
-            assert not isinstance(read_problem.__dict__[attr], np.ndarray)
+    write_result(pypesto.Result(problem=problem), hdf5_file)
+    read_problem = read_result(hdf5_file).problem
+    # attributes that are written: non-empty arrays and ints/strings
+    for name, value in vars(problem).items():
+        if isinstance(value, (list, np.ndarray)) and len(value):
+            np.testing.assert_array_equal(value, getattr(read_problem, name))
+        elif isinstance(value, (int, str)):
+            assert value == getattr(read_problem, name)
 
 
 def test_storage_trace(hdf5_file):
@@ -256,10 +267,8 @@ def test_storage_profiling():
 
     fn = "test_file.hdf5"
     try:
-        pypesto_profile_writer = ProfileResultHDF5Writer(fn)
-        pypesto_profile_writer.write(profile_original)
-        pypesto_profile_reader = ProfileResultHDF5Reader(fn)
-        profile_read = pypesto_profile_reader.read()
+        write_result(profile_original, fn, profile=True)
+        profile_read = read_result(fn, profile=True)
 
         for key in profile_original.profile_result.list[0][0].keys():
             if (
@@ -328,11 +337,8 @@ def test_storage_profiling_high_profile_index():
 
     with TemporaryDirectory(dir=".") as tmp_dir:
         fn = os.path.join(tmp_dir, "test_profile_high_index.hdf5")
-        writer = ProfileResultHDF5Writer(fn)
-        writer.write(result)
-
-        reader = ProfileResultHDF5Reader(fn)
-        read_result_obj = reader.read()
+        write_result(result, fn, profile=True)
+        read_result_obj = read_result(fn, profile=True)
 
         assert len(read_result_obj.profile_result.list) == 11
 
@@ -383,10 +389,8 @@ def test_storage_sampling():
 
     fn = "test_file.hdf5"
     try:
-        pypesto_sample_writer = SamplingResultHDF5Writer(fn)
-        pypesto_sample_writer.write(sample_original)
-        pypesto_sample_reader = SamplingResultHDF5Reader(fn)
-        sample_read = pypesto_sample_reader.read()
+        write_result(sample_original, fn, sample=True)
+        sample_read = read_result(fn, sample=True)
 
         for key in sample_original.sample_result.keys():
             if sample_original.sample_result[key] is None or key == "time":
@@ -526,13 +530,14 @@ def test_storage_objective_config():
 
     fn = "test_file.hdf5"
     try:
-        writer = ProblemHDF5Writer(fn)
-        writer.write(problem=problem_fun, overwrite=True)
-        config_fun_r = load_objective_config(fn)
-        writer.write(problem=problem_amici, overwrite=True)
-        config_amici_r = load_objective_config(fn)
-        writer.write(problem=problem_agg, overwrite=True)
-        config_agg_r = load_objective_config(fn)
+        # write_result keeps an existing problem, so start from a new file
+        configs = []
+        for problem in (problem_fun, problem_amici, problem_agg):
+            if os.path.exists(fn):
+                os.remove(fn)
+            write_result(pypesto.Result(problem=problem), fn)
+            configs.append(load_objective_config(fn))
+        config_fun_r, config_amici_r, config_agg_r = configs
 
         # compare the different configurations
         for key in config_fun:

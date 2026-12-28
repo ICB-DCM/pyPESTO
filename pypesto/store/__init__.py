@@ -20,5 +20,6 @@ from .save_to_hdf5 import (
     ProblemHDF5Writer,
     ProfileResultHDF5Writer,
     SamplingResultHDF5Writer,
+    write_optimizer_result,
     write_result,
 )

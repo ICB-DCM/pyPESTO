@@ -2,9 +2,20 @@
 
 from collections.abc import Callable, Collection, Mapping
 from numbers import Integral, Number, Real
+from warnings import warn
 
 import h5py
 import numpy as np
+
+
+def warn_deprecated_class(obj, replacement: str) -> None:
+    """Warn that the HDF5 Writer/Reader class of `obj` is deprecated."""
+    warn(
+        f"`{type(obj).__name__}` is deprecated and will be removed in a "
+        f"future release, use `{replacement}` instead.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
 
 
 def write_array(f: h5py.Group, path: str, values: Collection) -> None:
