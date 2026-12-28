@@ -20,11 +20,13 @@ from pypesto.C import (
 from pypesto.engine import MultiProcessEngine
 from pypesto.ensemble import (
     Ensemble,
+    EnsemblePrediction,
     calculate_cutoff,
     read_ensemble_prediction_from_h5,
     write_ensemble_prediction_to_h5,
 )
 from pypesto.predict import AmiciPredictor
+from pypesto.result import PredictionConditionResult, PredictionResult
 
 from ..visualize import create_petab_problem
 
@@ -608,3 +610,36 @@ def test_umap_representation_predictions():
     assert umap_repr is not None
     assert umap_object is not None
     assert isinstance(umap_repr, np.ndarray)
+
+
+def test_covariance_matrix_shapes():
+    """Covariance is between parameters/predicted values, not between vectors."""
+    x_vectors = np.random.default_rng(0).random((3, 10))
+    ens = Ensemble(x_vectors=x_vectors)
+    cov_parameters = cov.get_covariance_matrix_parameters(ens)
+    assert cov_parameters.shape == (3, 3)
+    np.testing.assert_allclose(
+        np.diag(cov_parameters), x_vectors.var(1, ddof=1)
+    )
+    assert cov.get_covariance_matrix_parameters(
+        Ensemble(x_vectors=x_vectors[:1])
+    ).shape == (1, 1)
+
+    # one condition with 4 timepoints and 2 observables, for 10 vectors
+    outputs = np.random.default_rng(1).random((10, 4, 2))
+    prediction = EnsemblePrediction(
+        predictor=None,
+        prediction_id="test_pred",
+        prediction_results=[
+            PredictionResult(
+                [PredictionConditionResult(np.arange(4), ["a", "b"], output)]
+            )
+            for output in outputs
+        ],
+    )
+    # features are ordered by observable, then timepoint
+    features = outputs.transpose(0, 2, 1).reshape(10, -1)
+    np.testing.assert_allclose(
+        cov.get_covariance_matrix_predictions(prediction),
+        np.cov(features, rowvar=False),
+    )
