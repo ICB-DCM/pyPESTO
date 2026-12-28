@@ -473,6 +473,57 @@ def test_scipy_integrated_grad():
     )
 
 
+@pytest.mark.parametrize(
+    "method, with_hess, expected_sensi_orders",
+    [
+        # methods requesting the gradient wherever they evaluate fval
+        ("L-BFGS-B", False, {(0, 1)}),
+        ("BFGS", False, {(0, 1)}),
+        ("CG", False, {(0, 1)}),
+        ("TNC", False, {(0, 1)}),
+        ("trust-constr", False, {(0, 1)}),
+        # methods evaluating fval without the gradient
+        ("trust-constr", True, {(0,), (1,), (2,)}),
+        ("SLSQP", False, {(0,), (1,)}),
+        ("Nelder-Mead", False, {(0,)}),
+    ],
+)
+def test_scipy_fval_grad_calls(method, with_hess, expected_sensi_orders):
+    """Test which sensitivity orders are requested by `ScipyOptimizer`."""
+    obj = rosen_for_sensi(max_sensi_order=2 if with_hess else 1)["obj"]
+    problem = pypesto.Problem(
+        objective=obj,
+        lb=-2 * np.ones(2),
+        ub=2 * np.ones(2),
+        x_guesses=[[-1.0, 1.5]],
+    )
+    result = optimize.minimize(
+        problem=problem,
+        optimizer=optimize.ScipyOptimizer(method=method),
+        n_starts=1,
+        options=optimize.OptimizeOptions(allow_failed_starts=False),
+        history_options=pypesto.HistoryOptions(trace_record=True),
+        progress_bar=False,
+    )
+
+    # the history records NaN for anything not requested in a call
+    history = result.optimize_result[0].history
+    requested = {
+        tuple(
+            order
+            for order, value in enumerate(values)
+            if not np.all(np.isnan(value))
+        )
+        for values in zip(
+            history.get_fval_trace(),
+            history.get_grad_trace(),
+            history.get_hess_trace(),
+            strict=True,
+        )
+    }
+    assert requested == expected_sensi_orders
+
+
 def test_ipopt_approx_grad():
     integrated = False
     obj = rosen_for_sensi(max_sensi_order=0, integrated=integrated)["obj"]

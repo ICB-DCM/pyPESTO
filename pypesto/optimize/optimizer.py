@@ -575,19 +575,6 @@ class ScipyOptimizer(Optimizer):
                     "and hess.",
                     stacklevel=2,
                 )
-            if objective.grad is True and method_supports_grad:
-
-                def fun(x):
-                    return objective(x, sensi_orders=(0, 1))
-
-                jac = True
-            else:
-                fun = objective.get_fval
-                jac = (
-                    objective.get_grad
-                    if objective.has_grad and method_supports_grad
-                    else None
-                )
             hess = (
                 objective.get_hess
                 if objective.has_hess and method_supports_hess
@@ -601,6 +588,35 @@ class ScipyOptimizer(Optimizer):
             # minimize will ignore hessp otherwise
             if hessp is not None:
                 hess = None
+            # Methods that request the gradient at (almost) every point where
+            # they evaluate the function value. For these, computing both in
+            # one call avoids a second evaluation of the objective.
+            # trust-constr does so only if it approximates the Hessian.
+            method_pairs_fval_grad = self.method.lower() in [
+                "cg",
+                "bfgs",
+                "l-bfgs-b",
+                "tnc",
+            ] or (
+                self.method.lower() == "trust-constr"
+                and hess is None
+                and hessp is None
+            )
+            if (objective.grad is True and method_supports_grad) or (
+                objective.has_grad and method_pairs_fval_grad
+            ):
+
+                def fun(x):
+                    return objective(x, sensi_orders=(0, 1))
+
+                jac = True
+            else:
+                fun = objective.get_fval
+                jac = (
+                    objective.get_grad
+                    if objective.has_grad and method_supports_grad
+                    else None
+                )
 
             # Set callback for handling timelimit if necessary
             callback = None
