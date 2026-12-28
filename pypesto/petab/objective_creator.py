@@ -643,8 +643,7 @@ class AmiciPetabV2ObjectiveCreator(AmiciObjectiveCreator):
         See :class:`AmiciObjectiveCreator`. Of the non-quantitative data
         types, only relative data are supported for PEtab v2 so far.
         ``parameter_scales`` is passed on to
-        :meth:`amici.importers.petab.PetabImporter.create_simulator`, which
-        requires amici>1.1.0.
+        :meth:`amici.importers.petab.PetabImporter.create_simulator`.
         """
         super().__init__(
             petab_problem=petab_problem,
@@ -656,10 +655,7 @@ class AmiciPetabV2ObjectiveCreator(AmiciObjectiveCreator):
         self.parameter_scales = parameter_scales
 
     def _parameter_scales_kwargs(self) -> dict[str, dict[str, str]]:
-        """Get the ``parameter_scales`` keyword argument for AMICI.
-
-        Only passed if set: parameter scales were added after amici 1.1.0.
-        """
+        """Get the ``parameter_scales`` keyword argument for AMICI."""
         if not self.parameter_scales:
             return {}
         return {"parameter_scales": self.parameter_scales}

@@ -132,7 +132,8 @@ class AmiciObjective(ObjectiveBase):
             support this option will have no effect.
         fim_for_hess:
             Whether to use the FIM whenever the Hessian is requested. This only
-            applies with forward sensitivities.
+            applies with forward sensitivities, and only if
+            :meth:`is_quadratic_llh`.
             With adjoint sensitivities, the true Hessian will be used,
             if available.
             FIM or Hessian will only be exposed if `max_sensi_order>1`.
@@ -358,7 +359,8 @@ class AmiciObjective(ObjectiveBase):
         mode: ModeType,
     ) -> bool:
         """See `ObjectiveBase` documentation."""
-
+        if not self.check_mode(mode):
+            return False
         if not sensi_orders:
             return True
         sensi_order = max(sensi_orders)
@@ -370,9 +372,17 @@ class AmiciObjective(ObjectiveBase):
             # check whether it is ok to request 2nd order
             sensi_mthd = self.amici_solver.get_sensitivity_method()
             mthd_fwd = asd.SensitivityMethod.forward
-            if mode == MODE_FUN and (
-                self.amici_model.get_second_order_mode()
-                or (sensi_mthd == mthd_fwd and self.fim_for_hess)
+            if (
+                sensi_order == 2
+                and mode == MODE_FUN
+                and (
+                    self.amici_model.get_second_order_mode()
+                    or (
+                        sensi_mthd == mthd_fwd
+                        and self.fim_for_hess
+                        and self.is_quadratic_llh()
+                    )
+                )
             ):
                 max_sensi_order = 2
 
@@ -380,8 +390,26 @@ class AmiciObjective(ObjectiveBase):
         return sensi_order <= max_sensi_order
 
     def check_mode(self, mode: ModeType) -> bool:
-        """See `ObjectiveBase` documentation."""
-        return mode in [MODE_FUN, MODE_RES]
+        """See `ObjectiveBase` documentation.
+
+        Residuals are only available if :meth:`is_quadratic_llh`.
+        """
+        if mode == MODE_RES:
+            return self.is_quadratic_llh()
+        return mode == MODE_FUN
+
+    def is_quadratic_llh(self) -> bool:
+        """Check whether the residuals cover the full negative log-likelihood.
+
+        This is the case if all measured observables have (log-/log10-)normal
+        noise and there are no event measurements, see
+        :meth:`amici.sim.sundials.Model.is_quadratic_llh`.
+        Only then, AMICI computes residuals and the Fisher information matrix
+        (FIM), so residual-based optimizers and ``fim_for_hess`` can be used.
+        """
+        return all(
+            self.amici_model.is_quadratic_llh(edata) for edata in self.edatas
+        )
 
     def call_unprocessed(
         self,
@@ -746,8 +774,8 @@ class AmiciPetabV2Objective(AmiciObjective):
           :meth:`amici.sim.sundials.petab.ExperimentManager.apply_parameters`.
           This costs performance, in particular for profile likelihoods.
         * Steady-state guessing (``guess_steadystate``) is not available: the
-          PEtab simulator creates its own :class:`amici.ExpData` objects for
-          every simulation, so guesses cannot be passed on to it.
+          PEtab simulator creates and owns its :class:`amici.ExpData`
+          objects, so guesses cannot be passed on to it.
         * Of the non-quantitative data types, only relative data
           (hierarchically optimized scaling/offset/sigma parameters) are
           supported; ordinal, censored and semiquantitative data are not.
@@ -795,8 +823,8 @@ class AmiciPetabV2Objective(AmiciObjective):
         )
         self.petab_problem = petab_importer.petab_problem
 
-        # the simulator creates its own ExpData objects for every simulation,
-        #  so steady-state guesses cannot be passed on to it
+        # the simulator creates and owns its ExpData objects, so steady-state
+        #  guesses cannot be passed on to it
         kwargs.setdefault("guess_steadystate", False)
         if kwargs.get("calculator") is None:
             kwargs["calculator"] = AmiciCalculatorPetabV2(
@@ -873,10 +901,9 @@ class AmiciPetabV2Objective(AmiciObjective):
         """
         if x is None:
             exp_man = self._petab_simulator.exp_man
-            x_nominal = self.petab_problem.get_x_nominal_dict()
-            # parameter scales were added after amici 1.1.0
-            if hasattr(exp_man, "scale_parameters"):
-                x_nominal = exp_man.scale_parameters(x_nominal)
+            x_nominal = exp_man.scale_parameters(
+                self.petab_problem.get_x_nominal_dict()
+            )
             x_full = np.array([x_nominal[x_id] for x_id in self.x_ids])
             x_free_ids = set(self.petab_problem.x_free_ids)
             free = {

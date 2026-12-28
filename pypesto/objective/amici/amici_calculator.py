@@ -295,7 +295,11 @@ class AmiciCalculatorPetabV2(AmiciCalculator):
                 ]
             if 2 in sensi_orders:
                 if result.s2llh is None:
-                    raise ValueError("The Hessian (FIM) was not computed.")
+                    raise ValueError(
+                        _not_quadratic_msg("The Fisher information matrix was")
+                        + " The Fisher information matrix also requires "
+                        "forward sensitivity analysis."
+                    )
                 # `result.s2llh` is the FIM, i.e. an approximation of the
                 #  Hessian of the *negative* log-likelihood -- no sign flip
                 s2nllh[np.ix_(opt_ix_sel, opt_ix_sel)] = result.s2llh[
@@ -320,11 +324,9 @@ class AmiciCalculatorPetabV2(AmiciCalculator):
                     )
                 self._known_least_squares_safe = True  # don't check this again
             if 0 in sensi_orders:
-                # `PetabSimulationResult.res` is a method in amici <= 1.0.1,
-                #  and a property in later versions
-                res = result.res() if callable(result.res) else result.res
+                res = result.res
                 if res is None:
-                    raise ValueError("The residuals were not computed.")
+                    raise ValueError(_not_quadratic_msg("The residuals were"))
             if 1 in sensi_orders:
                 if result.sres is None:
                     raise ValueError(
@@ -412,7 +414,11 @@ def calculate_function_values(
                     or not fim_for_hess
                 ):
                     raise ValueError("AMICI cannot compute Hessians yet.")
-                    # add FIM for Hessian
+                if rdata["FIM"] is None:
+                    raise ValueError(
+                        _not_quadratic_msg("The Fisher information matrix was")
+                    )
+                # add FIM for Hessian
                 add_sim_hess_to_opt_hess(
                     x_ids,
                     par_sim_ids,
@@ -427,7 +433,13 @@ def calculate_function_values(
                     )
 
         elif mode == MODE_RES:
+            # never skip conditions without residuals, the result would be
+            #  silently wrong
+            if not rdata["quadratic_llh"]:
+                raise ValueError(_not_quadratic_msg("The residuals were"))
             if 0 in sensi_orders:
+                if rdata["res"] is None:
+                    raise ValueError("The residuals were not computed.")
                 chi2 += rdata["chi2"]
                 res = (
                     np.hstack([res, rdata["res"]])
@@ -435,6 +447,10 @@ def calculate_function_values(
                     else rdata["res"]
                 )
             if 1 in sensi_orders:
+                if rdata["sres"] is None:
+                    raise ValueError(
+                        "The residual sensitivities were not computed."
+                    )
                 opt_sres = sim_sres_to_opt_sres(
                     x_ids,
                     par_sim_ids,
@@ -454,3 +470,13 @@ def calculate_function_values(
     }
 
     return filter_return_dict(ret)
+
+
+def _not_quadratic_msg(subject: str) -> str:
+    """Error message for quantities AMICI did not compute."""
+    return (
+        f"{subject} not computed. AMICI only computes residuals and "
+        "the Fisher information matrix if all measured observables have "
+        "(log-/log10-)normal noise and there are no event measurements "
+        "(see `amici.sim.sundials.Model.is_quadratic_llh`)."
+    )

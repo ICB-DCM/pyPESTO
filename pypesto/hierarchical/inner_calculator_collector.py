@@ -277,24 +277,20 @@ class InnerCalculatorCollector(AmiciCalculator):
 
     @staticmethod
     def _get_noise_distributions(
-        petab_problem: petab.Problem,
+        petab_problem: petab.Problem | v2.Problem,
         model: AmiciModel,
     ) -> list[str]:
         """Get the noise distribution of each model observable.
 
         Returns AMICI's noise distribution identifier (e.g. ``log10-normal``)
         of each observable, in the order of the model observables, for
-        :func:`calculate_quantitative_result`.
+        :func:`calculate_quantitative_result`. Taken from the model, so that
+        they match the likelihood computed by AMICI.
         """
-        from amici.importers.petab.v1._import_helpers import (
-            petab_noise_distribution_to_amici,
-        )
-
+        # e.g. `NoiseDistribution.log10_normal` -> `log10-normal`
         return [
-            petab_noise_distribution_to_amici(
-                petab_problem.observable_df.loc[observable_id]
-            )
-            for observable_id in model.get_observable_ids()
+            noise_distribution.name.replace("_", "-")
+            for noise_distribution in model.get_noise_distributions()
         ]
 
     def get_inner_par_ids(self) -> list[str]:
@@ -726,18 +722,6 @@ class InnerCalculatorCollectorPetabV2(InnerCalculatorCollector):
         )
         #: the ``ExpData`` objects the index slices are built against
         self._edatas = edatas
-
-    @staticmethod
-    def _get_noise_distributions(
-        petab_problem: v2.Problem,
-        model: AmiciModel,
-    ) -> list[str]:
-        """See :meth:`InnerCalculatorCollector._get_noise_distributions`."""
-        # the PEtab v2 noise distributions are AMICI noise distributions
-        return [
-            petab_problem[observable_id].noise_distribution
-            for observable_id in model.get_observable_ids()
-        ]
 
     def construct_inner_calculators(
         self,
