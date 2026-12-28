@@ -17,8 +17,10 @@ from pypesto.objective import (
     AggregatedObjective,
     NegLogParameterPriors,
     Objective,
+    get_parameter_prior_dict,
 )
 
+from ..util import BatchObjective
 from .util import (
     LB_GAUSSIAN,
     N_CHAINS,
@@ -997,3 +999,162 @@ def test_bridge_sampling_non_gaussian_exact_evidence():
         res_5d, initial_guess_log_evidence=0.0
     )
     assert np.isclose(est_5d, true_log_z_5d, atol=0.05)
+
+
+def batch_problem(variant: str) -> tuple[pypesto.Problem, BatchObjective]:
+    """A Gaussian problem whose likelihood evaluates batches natively.
+
+    Variants: "plain", "priors" (the objective aggregates the likelihood
+    and the priors), and "fixed" (with priors and a fixed parameter).
+    """
+    likelihood = BatchObjective(mu=[0.0, 1.0])
+    if variant == "plain":
+        return pypesto.Problem(
+            objective=likelihood, lb=[-10, -10], ub=[10, 10]
+        ), likelihood
+    priors = NegLogParameterPriors(
+        [
+            get_parameter_prior_dict(0, "normal", [0.0, 2.0]),
+            get_parameter_prior_dict(1, "normal", [1.0, 2.0]),
+        ]
+    )
+    return pypesto.Problem(
+        objective=AggregatedObjective([likelihood, priors]),
+        x_priors_defs=priors,
+        lb=[-10, -10],
+        ub=[10, 10],
+        **(
+            {"x_fixed_indices": [1], "x_fixed_vals": [1.0]}
+            if variant == "fixed"
+            else {}
+        ),
+    ), likelihood
+
+
+@pytest.mark.parametrize("variant", ["plain", "priors", "fixed"])
+def test_emcee_batch(variant):
+    """Emcee evaluates the walkers as batches, also with priors."""
+    problem, likelihood = batch_problem(variant)
+    nwalkers = 10
+    sampler = sample.EmceeSampler(nwalkers=nwalkers)
+    np.random.seed(0)
+    sampler.initialize(problem, np.full(problem.dim, 0.5))
+    n_single = likelihood.counter.n_single
+    sampler.sample(n_samples=N_SAMPLE_FEW)
+
+    # no single evaluations; one batch for the initial walkers, then one per
+    #  half of the ensemble and step (wide bounds: all proposals inside)
+    assert likelihood.counter.n_single == n_single
+    batches = likelihood.counter.batches
+    assert len(batches) == 1 + 2 * N_SAMPLE_FEW
+    assert len(batches[0]) == nwalkers
+    assert all(len(batch) == nwalkers // 2 for batch in batches[1:])
+    # full parameter vectors, with the fixed parameter
+    assert all(batch.shape[1] == 2 for batch in batches)
+    if variant == "fixed":
+        assert all((batch[:, 1] == 1.0).all() for batch in batches)
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_emcee_batch_same_chain(batch):
+    """Batches give the chain of point-wise evaluation, for the same seed."""
+    if batch:
+        problem, _ = batch_problem("priors")
+    else:
+        problem = gaussian_problem()
+    traces = []
+    for sampler_args in [{}, {"vectorize": False}]:
+        sampler = sample.EmceeSampler(nwalkers=6, sampler_args=sampler_args)
+        np.random.seed(0)
+        sampler.initialize(problem, np.full(problem.dim, 0.5))
+        sampler.sample(n_samples=N_SAMPLE_FEW)
+        traces.append(sampler.get_samples())
+    np.testing.assert_array_equal(traces[0].trace_x, traces[1].trace_x)
+    np.testing.assert_array_equal(
+        traces[0].trace_neglogpost, traces[1].trace_neglogpost
+    )
+
+
+def parallel_tempering_sampler(adaptive: bool) -> sample.Sampler:
+    """A (adaptive) parallel tempering sampler with three chains."""
+    if adaptive:
+        return sample.AdaptiveParallelTemperingSampler(
+            internal_sampler=sample.AdaptiveMetropolisSampler(),
+            options={"show_progress": False},
+            n_chains=N_CHAINS,
+        )
+    return sample.ParallelTemperingSampler(
+        internal_sampler=sample.MetropolisSampler(),
+        options={"show_progress": False},
+        betas=[1, 1e-2, 1e-4],
+    )
+
+
+@pytest.mark.parametrize("adaptive", [False, True])
+@pytest.mark.parametrize("variant", ["plain", "priors", "fixed"])
+def test_parallel_tempering_batch(adaptive, variant):
+    """Parallel tempering evaluates the proposals of the chains together."""
+    problem, likelihood = batch_problem(variant)
+    sampler = parallel_tempering_sampler(adaptive)
+    np.random.seed(0)
+    sampler.initialize(problem, [np.zeros(problem.dim)] * N_CHAINS)
+    n_single = likelihood.counter.n_single
+    sampler.sample(n_samples=N_SAMPLE_FEW)
+
+    # no single evaluations, but one batch per iteration of the proposals
+    #  inside the bounds (none in the rare iteration where all are outside)
+    assert likelihood.counter.n_single == n_single
+    batches = likelihood.counter.batches
+    assert 0.9 * N_SAMPLE_FEW <= len(batches) <= N_SAMPLE_FEW
+    assert all(1 <= len(batch) <= N_CHAINS for batch in batches)
+    assert max(len(batch) for batch in batches) == N_CHAINS
+    if variant == "fixed":
+        assert all((batch[:, 1] == 1.0).all() for batch in batches)
+
+    result = sampler.get_samples()
+    assert result.trace_x.shape == (N_CHAINS, N_SAMPLE_FEW + 1, problem.dim)
+    assert np.isfinite(result.trace_neglogpost).all()
+    if variant != "plain":
+        assert np.isfinite(result.trace_neglogprior).all()
+        assert (result.trace_neglogprior != 0).any()
+
+
+def test_parallel_tempering_batch_reproducible():
+    """The batch path is reproducible for a seed."""
+    traces = []
+    for _ in range(2):
+        problem, _ = batch_problem("priors")
+        sampler = parallel_tempering_sampler(adaptive=True)
+        np.random.seed(0)
+        sampler.initialize(problem, [np.zeros(problem.dim)] * N_CHAINS)
+        sampler.sample(n_samples=N_SAMPLE_FEW)
+        traces.append(sampler.get_samples().trace_x)
+    np.testing.assert_array_equal(traces[0], traces[1])
+
+
+def test_parallel_tempering_pointwise_unchanged(monkeypatch):
+    """Without native batches, the chains are evaluated point by point."""
+
+    def fail(*args, **kwargs):
+        raise AssertionError("call_batch must not be used")
+
+    monkeypatch.setattr(pypesto.ObjectiveBase, "call_batch", fail)
+    sampler = parallel_tempering_sampler(adaptive=True)
+    sampler.initialize(gaussian_problem(), np.zeros(1))
+    sampler.sample(n_samples=N_SAMPLE_FEW)
+
+
+def test_parallel_tempering_batch_ground_truth():
+    """The batch path samples the correct distribution."""
+    problem = pypesto.Problem(
+        objective=BatchObjective(mu=[0.0]), lb=LB_GAUSSIAN, ub=UB_GAUSSIAN
+    )
+    sampler = parallel_tempering_sampler(adaptive=True)
+    np.random.seed(0)
+    result = sample.sample(
+        problem, n_samples=N_SAMPLE_MANY, sampler=sampler, x0=np.zeros(1)
+    )
+    assert problem.objective.counter.batches
+    samples = result.sample_result.trace_x[0].flatten()
+    statistic, _ = kstest(samples, "norm")
+    assert statistic < STATISTIC_TOL

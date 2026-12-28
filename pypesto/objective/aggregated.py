@@ -20,7 +20,12 @@ from .base import ObjectiveBase, ResultDict
 
 
 class AggregatedObjective(ObjectiveBase):
-    """Aggregates multiple objectives into one objective."""
+    """Aggregates multiple objectives into one objective.
+
+    A batch of points (:meth:`ObjectiveBase.call_batch`) is passed on to
+    each objective as a batch, such that e.g. a likelihood that evaluates
+    batches natively still does so when aggregated with priors.
+    """
 
     def __init__(
         self,
@@ -171,6 +176,69 @@ class AggregatedObjective(ObjectiveBase):
                 )
             ]
         )
+
+    @property
+    def has_native_batch(self) -> bool:
+        """See :attr:`ObjectiveBase.has_native_batch`.
+
+        True if any of the objectives evaluates batches natively.
+        """
+        return super().has_native_batch and any(
+            objective.has_native_batch for objective in self._objectives
+        )
+
+    def call_unprocessed_batch(
+        self,
+        xs: np.ndarray,
+        sensi_orders: tuple[int, ...],
+        mode: ModeType,
+        return_dict: bool,
+        kwargs_list: Sequence[dict[str, Any]] = None,
+        **kwargs,
+    ) -> list[ResultDict]:
+        """
+        See :meth:`ObjectiveBase.call_unprocessed_batch`.
+
+        Passes the batch on to each objective, as a batch, and aggregates
+        the results point by point.
+
+        Parameters
+        ----------
+        kwargs_list:
+            Objective-specific keyword arguments, where the dictionaries are
+            ordered by the objectives.
+        """
+        if kwargs_list is None:
+            kwargs_list = [{}] * len(self._objectives)
+        elif len(kwargs_list) != len(self._objectives):
+            raise ValueError(
+                "The length of `kwargs_list` must match the number of "
+                "objectives you are aggregating."
+            )
+        dim = xs.shape[1]
+        rvals_per_objective = [
+            [
+                _expand_result(rval, x_ix=x_ix, dim=dim)
+                for rval in objective._call_unprocessed_batch(
+                    xs if x_ix is None else xs[:, x_ix],
+                    sensi_orders,
+                    mode,
+                    return_dict,
+                    **kwargs,
+                    **cur_kwargs,
+                )
+            ]
+            for objective, x_ix, cur_kwargs in zip(
+                self._objectives,
+                self._x_indices or [None] * len(self._objectives),
+                kwargs_list,
+                strict=True,
+            )
+        ]
+        return [
+            self._aggregate_results(list(rvals))
+            for rvals in zip(*rvals_per_objective, strict=True)
+        ]
 
     def _aggregate_results(self, rvals: Sequence[ResultDict]) -> ResultDict:
         """Aggregate the objectives' results, see :func:`aggregate_results`."""

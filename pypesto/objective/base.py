@@ -1,4 +1,5 @@
 import copy
+import functools
 import inspect
 import logging
 import warnings
@@ -31,6 +32,12 @@ class ObjectiveBase(ABC):
     flipped, all returned and stored values are however given as returned
     by this objective function. If maximization is to be performed, the sign
     should be flipped before creating the objective function.
+
+    Many points can be evaluated at once with :meth:`call_batch`. By
+    default, the points are evaluated one after the other. An objective that
+    can evaluate many points together, e.g. in parallel or vectorized,
+    overrides :meth:`call_unprocessed_batch`; :attr:`has_native_batch` then
+    tells callers, e.g. samplers, that evaluating points together pays off.
 
     Parameters
     ----------
@@ -89,6 +96,30 @@ class ObjectiveBase(ABC):
     def has_sres(self) -> bool:
         """Check whether residual sensitivities are defined."""
         return self.check_sensi_orders((1,), MODE_RES)
+
+    @property
+    def has_native_batch(self) -> bool:
+        """Check whether the objective evaluates batches of points natively.
+
+        That is, whether :meth:`call_batch` evaluates the points together
+        (e.g. in parallel or vectorized), via an override of
+        :meth:`call_unprocessed_batch`, rather than one after the other.
+        Every objective supports :meth:`call_batch`; this only tells callers
+        whether collecting points into batches is worthwhile.
+
+        An override of :meth:`call_unprocessed_batch` is ignored in a
+        subclass that overrides :meth:`call_unprocessed` again, as it would
+        not evaluate the subclass' objective function (and likewise
+        :meth:`call_batch` and :meth:`__call__`).
+        """
+        cls = type(self)
+        return (
+            _defining_class(cls, "call_unprocessed_batch") is not ObjectiveBase
+            and not _overridden_below(
+                cls, "call_unprocessed_batch", "call_unprocessed"
+            )
+            and not _overridden_below(cls, "call_batch", "__call__")
+        )
 
     @property
     def x_names(self) -> list[str] | None:
@@ -165,6 +196,110 @@ class ObjectiveBase(ABC):
         x = np.array(x)
 
         # check input
+        self._check_call(sensi_orders=sensi_orders, mode=mode)
+
+        # pre-process
+        x_full = self.pre_post_processor.preprocess(x=x)
+
+        # compute result
+        kwargs = self._add_return_dict(
+            self.call_unprocessed, kwargs, return_dict
+        )
+        result = self.call_unprocessed(
+            x=x_full, sensi_orders=sensi_orders, mode=mode, **kwargs
+        )
+
+        # post-process, update history, map to output format
+        return self._finalize(
+            x=x,
+            result=result,
+            sensi_orders=sensi_orders,
+            mode=mode,
+            return_dict=return_dict,
+        )
+
+    def call_batch(
+        self,
+        xs: Sequence[np.ndarray] | np.ndarray,
+        sensi_orders: tuple[int, ...] = (0,),
+        mode: ModeType = MODE_FUN,
+        return_dict: bool = False,
+        **kwargs,
+    ) -> list[float | np.ndarray | tuple | ResultDict]:
+        """
+        Evaluate the objective at many points.
+
+        Equivalent to ``[self(x, sensi_orders, mode, return_dict, **kwargs)
+        for x in xs]``: every point goes through the same pre- and
+        post-processing (e.g. fixed parameters) as in :meth:`__call__`, and
+        is recorded in the history as a single call would be, in the order
+        of ``xs``. The points are however handed to
+        :meth:`call_unprocessed_batch` together, which an objective can
+        override to evaluate them together, e.g. in parallel or vectorized
+        (see :attr:`has_native_batch`).
+
+        Parameters
+        ----------
+        xs:
+            The parameter vectors at which to evaluate the objective
+            function, shape ``(n_points, dim)``.
+        sensi_orders:
+            Specifies which sensitivities to compute, e.g. (0,1) -> fval, grad.
+        mode:
+            Whether to compute function values or residuals.
+        return_dict:
+            Format of the result of each point, see :meth:`__call__`.
+        kwargs:
+            Further keyword arguments, passed on for every point.
+
+        Returns
+        -------
+        results:
+            One result per point, each in the format of :meth:`__call__`.
+            For the default ``sensi_orders=(0,)`` and ``mode=MODE_FUN``,
+            these are the function values, e.g.
+            ``np.asarray(objective.call_batch(xs))``.
+        """
+        if _overridden_below(type(self), "call_batch", "__call__"):
+            # an override of `__call__` defines the evaluation
+            return [
+                self(x, sensi_orders, mode, return_dict, **kwargs) for x in xs
+            ]
+        if len(xs) == 0:
+            return []
+        # copy parameter vectors to prevent side effects
+        xs = np.array(xs)
+        if xs.ndim != 2:
+            raise ValueError(
+                "`xs` must be a sequence of parameter vectors, i.e. of shape "
+                f"(n_points, dim), but has shape {xs.shape}."
+            )
+
+        self._check_call(sensi_orders=sensi_orders, mode=mode)
+
+        xs_full = np.array(
+            [self.pre_post_processor.preprocess(x=x) for x in xs]
+        )
+        results = self._call_unprocessed_batch(
+            xs=xs_full,
+            sensi_orders=sensi_orders,
+            mode=mode,
+            return_dict=return_dict,
+            **kwargs,
+        )
+        return [
+            self._finalize(
+                x=x,
+                result=result,
+                sensi_orders=sensi_orders,
+                mode=mode,
+                return_dict=return_dict,
+            )
+            for x, result in zip(xs, results, strict=True)
+        ]
+
+    def _check_call(self, sensi_orders: tuple[int, ...], mode: ModeType):
+        """Check that the objective can be called as requested."""
         if not self.check_mode(mode):
             raise ValueError(
                 f"This Objective cannot be called with mode={mode}."
@@ -175,27 +310,30 @@ class ObjectiveBase(ABC):
                 f"sensi_orders= {sensi_orders} and mode={mode}."
             )
 
-        # pre-process
-        x_full = self.pre_post_processor.preprocess(x=x)
-
-        # compute result
-        if (
-            "return_dict"
-            in inspect.signature(self.call_unprocessed).parameters
-        ):
-            kwargs["return_dict"] = return_dict
-        else:
-            warnings.warn(
-                "Please add `return_dict` to the argument list of your "
-                "objective's `call_unprocessed` method.",
-                DeprecationWarning,
-                stacklevel=1,
-            )
-
-        result = self.call_unprocessed(
-            x=x_full, sensi_orders=sensi_orders, mode=mode, **kwargs
+    @staticmethod
+    def _add_return_dict(
+        call_unprocessed, kwargs: dict, return_dict: bool
+    ) -> dict:
+        """Pass `return_dict` on, if `call_unprocessed` takes it."""
+        if "return_dict" in inspect.signature(call_unprocessed).parameters:
+            return {**kwargs, "return_dict": return_dict}
+        warnings.warn(
+            "Please add `return_dict` to the argument list of your "
+            "objective's `call_unprocessed` method.",
+            DeprecationWarning,
+            stacklevel=1,
         )
+        return kwargs
 
+    def _finalize(
+        self,
+        x: np.ndarray,
+        result: ResultDict,
+        sensi_orders: tuple[int, ...],
+        mode: ModeType,
+        return_dict: bool,
+    ) -> float | np.ndarray | tuple | ResultDict:
+        """Post-process a result, record it, and map it to the output."""
         # post-process
         result = self.pre_post_processor.postprocess(result=result)
 
@@ -242,6 +380,85 @@ class ObjectiveBase(ABC):
         result:
             A dict containing the results.
         """
+
+    def call_unprocessed_batch(
+        self,
+        xs: np.ndarray,
+        sensi_orders: tuple[int, ...],
+        mode: ModeType,
+        return_dict: bool,
+        **kwargs,
+    ) -> Sequence[ResultDict]:
+        """
+        Call objective function at many points, without pre/post-processing.
+
+        The batch counterpart of :meth:`call_unprocessed`, used by
+        :meth:`call_batch`. By default, it evaluates the points one after
+        the other via :meth:`call_unprocessed`. Override it to evaluate the
+        points together, e.g. in parallel or vectorized. Points whose
+        evaluation fails should yield a result with non-finite values
+        (e.g. ``fval=np.inf``), as :meth:`call_unprocessed` would, rather
+        than fail the whole batch.
+
+        Parameters
+        ----------
+        xs:
+            The full parameter vectors (i.e. including fixed parameters),
+            shape ``(n_points, dim_full)``.
+        sensi_orders, mode, return_dict, kwargs:
+            See :meth:`call_unprocessed`, the same for every point.
+
+        Returns
+        -------
+        results:
+            One result dict per point, in the order of ``xs``.
+        """
+        kwargs = self._add_return_dict(
+            self.call_unprocessed, kwargs, return_dict
+        )
+        return [
+            self.call_unprocessed(
+                x=x, sensi_orders=sensi_orders, mode=mode, **kwargs
+            )
+            for x in xs
+        ]
+
+    def _call_unprocessed_batch(
+        self,
+        xs: np.ndarray,
+        sensi_orders: tuple[int, ...],
+        mode: ModeType,
+        return_dict: bool,
+        **kwargs,
+    ) -> list[ResultDict]:
+        """Call :meth:`call_unprocessed_batch`, if it applies, and check.
+
+        An override of :meth:`call_unprocessed_batch` does not apply in a
+        subclass which overrides :meth:`call_unprocessed` again; then the
+        points are evaluated one after the other.
+        """
+        call_unprocessed_batch = self.call_unprocessed_batch
+        if _overridden_below(
+            type(self), "call_unprocessed_batch", "call_unprocessed"
+        ):
+            call_unprocessed_batch = functools.partial(
+                ObjectiveBase.call_unprocessed_batch, self
+            )
+        results = list(
+            call_unprocessed_batch(
+                xs=xs,
+                sensi_orders=sensi_orders,
+                mode=mode,
+                return_dict=return_dict,
+                **kwargs,
+            )
+        )
+        if len(results) != len(xs):
+            raise ValueError(
+                f"`call_unprocessed_batch` of {type(self).__name__} returned "
+                f"{len(results)} results for {len(xs)} points."
+            )
+        return results
 
     def check_mode(self, mode: ModeType) -> bool:
         """
@@ -740,3 +957,20 @@ class ObjectiveBase(ABC):
             )
             for mode_df in dfs
         )
+
+
+def _defining_class(cls: type, name: str) -> type | None:
+    """Get the class in the MRO of `cls` that defines the attribute `name`."""
+    return next((c for c in cls.__mro__ if name in c.__dict__), None)
+
+
+def _overridden_below(cls: type, batch_name: str, single_name: str) -> bool:
+    """Check whether a batch method of `cls` misses an override.
+
+    I.e. whether the point-wise method `single_name` is overridden in a
+    subclass of the class that defines the batch method `batch_name`, such
+    that the batch method would not evaluate what the point-wise method does.
+    """
+    batch_cls = _defining_class(cls, batch_name)
+    single_cls = _defining_class(cls, single_name)
+    return single_cls is not batch_cls and issubclass(single_cls, batch_cls)

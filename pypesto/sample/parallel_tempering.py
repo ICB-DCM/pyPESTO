@@ -9,6 +9,7 @@ from ..problem import Problem
 from ..result import McmcPtResult
 from ..startpoint import PriorStartpoints
 from ..util import tqdm
+from .metropolis import MetropolisSampler, perform_steps_batch
 from .sampler import InternalSampler, Sampler
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,14 @@ class ParallelTemperingSampler(Sampler):
 
     via a matlab-based reference implementation
     (https://github.com/ICB-DCM/PESTO/blob/master/private/performPT.m).
+
+    If the posterior evaluates batches of points natively
+    (:attr:`pypesto.objective.ObjectiveBase.has_native_batch`) and the
+    chains are Metropolis chains (:class:`MetropolisSampler` and subclasses
+    that keep its step), the proposals of all chains are evaluated together,
+    in one batch per iteration. As this draws the random numbers in a
+    different order, the chains then differ from those of an objective
+    without native batches for the same seed.
     """
 
     def __init__(
@@ -124,18 +133,36 @@ class ParallelTemperingSampler(Sampler):
     def sample(self, n_samples: int, beta: float = 1.0):
         """Sample and swap in between samplers."""
         show_progress = self.options.get("show_progress", None)
+        batch = self._evaluates_batch()
         # loop over iterations
         for i_sample in tqdm(range(int(n_samples)), enable=show_progress):
-            # TODO test
             # sample
-            for sampler, beta in zip(self.samplers, self.betas, strict=True):
-                sampler.sample(n_samples=1, beta=beta)
+            if batch:
+                perform_steps_batch(samplers=self.samplers, betas=self.betas)
+            else:
+                for sampler, beta in zip(
+                    self.samplers, self.betas, strict=True
+                ):
+                    sampler.sample(n_samples=1, beta=beta)
 
             # swap samples
             swapped = self.swap_samples()
 
             # adjust temperatures
             self.adjust_betas(i_sample, swapped)
+
+    def _evaluates_batch(self) -> bool:
+        """Check whether the proposals of the chains are evaluated together.
+
+        That is, whether the chains are Metropolis chains, and their
+        posterior evaluates batches of points natively.
+        """
+        return all(
+            isinstance(sampler, MetropolisSampler)
+            and type(sampler)._perform_step is MetropolisSampler._perform_step
+            and sampler.neglogpost.has_native_batch
+            for sampler in self.samplers
+        )
 
     def get_samples(self) -> McmcPtResult:
         """Concatenate all chains."""
