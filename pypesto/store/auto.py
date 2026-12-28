@@ -27,7 +27,7 @@ def autosave(
     filename:
         Either the filename to save to or "Auto", in which case it will
         automatically generate a file named
-        `year_month_day_{type}_result.hdf5`.
+        `YYYY_MM_DD_HH_MM_SS_{type}_result_<random>.h5`.
         A method can also be provided. All input to the autosave method will
         be passed to the filename method. The output should be the filename
         (`str`).
@@ -90,7 +90,7 @@ def default_filename(**kwargs) -> str:
 
     See :func:`autosave` for additional information.
     """
-    time = datetime.datetime.now().strftime("%Y_%d_%m_%H_%M_%S")
+    time = datetime.datetime.now().strftime("%Y_%m_%d_%H_%M_%S")
     filename = (
         time + f"_{kwargs['store_type']}_result_"
         f"{binascii.b2a_hex(os.urandom(8)).decode()}.h5"
