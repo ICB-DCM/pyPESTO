@@ -44,7 +44,7 @@ jobs:
         key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
-      run: .github/workflows/install_deps.sh amici
+      run: .github/workflows/install_deps.sh
 
     - name: Run tests
       timeout-minutes: 30
@@ -79,7 +79,7 @@ jobs:
         key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
-      run: .github/workflows/install_deps.sh amici
+      run: .github/workflows/install_deps.sh
 
     - name: Run tests
       timeout-minutes: 30
@@ -160,7 +160,7 @@ jobs:
         key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
-      run: .github/workflows/install_deps.sh amici pysb
+      run: .github/workflows/install_deps.sh pysb
 
     - name: Run tests
       timeout-minutes: 35
@@ -264,7 +264,7 @@ jobs:
         key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
-      run: .github/workflows/install_deps.sh amici
+      run: .github/workflows/install_deps.sh
 
     - name: Run tests
       timeout-minutes: 20
@@ -296,7 +296,7 @@ jobs:
         key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
-      run: .github/workflows/install_deps.sh amici
+      run: .github/workflows/install_deps.sh
 
     - name: Run tests
       timeout-minutes: 20
@@ -355,7 +355,7 @@ jobs:
         key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
-      run: .github/workflows/install_deps.sh doc amici
+      run: .github/workflows/install_deps.sh doc
 
     - name: Validate CITATION.cff
       run: pip install cffconvert && cffconvert --validate
@@ -385,7 +385,7 @@ jobs:
         key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
-      run: .github/workflows/install_deps.sh amici ipopt
+      run: .github/workflows/install_deps.sh ipopt
 
     - name: Run notebooks 1
       timeout-minutes: 20
@@ -412,7 +412,7 @@ jobs:
         key: ${{ github.job }}-py${{ matrix.python-version }}
 
     - name: Install dependencies
-      run: .github/workflows/install_deps.sh amici
+      run: .github/workflows/install_deps.sh
 
     - name: Run notebooks 2
       timeout-minutes: 20
