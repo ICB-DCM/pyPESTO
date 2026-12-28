@@ -1,2 +1,1 @@
-AMICI_CXXFLAGS=-fopenmp
-AMICI_LDFLAGS=-fopenmp
+PATH=/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

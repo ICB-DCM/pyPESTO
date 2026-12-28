@@ -13,7 +13,8 @@ line in the Dockerfile
 RUN pip3 install git+https://github.com/ICB-DCM/pyPESTO.git@main#egg=pypesto
 ```
 
-environment file can be used with `--set-env` option of `ch-run` command. From
+With Charliecloud, pass the `environment` file to the `--set-env` option of
+`ch-run`. It puts the virtual environment that contains pyPESTO on `PATH`. From
 charliecloud documentation:
 
 "
