@@ -220,7 +220,8 @@ class CsvHistory(CountHistoryBase):
         Only done, if `self.storage_file` is not None and other conditions.
         apply.
         """
-        if self.file is None:
+        # nothing to save before the first evaluation
+        if self._trace is None:
             return
 
         if finalize or (
@@ -237,7 +238,7 @@ class CsvHistory(CountHistoryBase):
 
     def __len__(self) -> int:
         """Define length of history object."""
-        return len(self._trace)
+        return 0 if self._trace is None else len(self._trace)
 
     @trace_wrap
     def get_x_trace(

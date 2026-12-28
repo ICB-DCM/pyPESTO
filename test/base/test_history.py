@@ -958,7 +958,45 @@ def test_parallel_history_merge_with_failed_start(tmp_path):
         ids=["0", "1"],
     )
     assert len(result.optimize_result.list) == 2
-    assert len(_history_ids(fn)) == 1
+    assert _history_ids(fn) == ["0", "1"]
+    with h5py.File(fn, "r") as f:
+        assert f["history/0/messages"].attrs["exitflag"] == -1
     assert not (tmp_path / "hist").exists()
     # every history, including the failed start's, stays readable
     assert all(r.history.n_fval >= 0 for r in result.optimize_result.list)
+
+
+@pytest.mark.parametrize("storage", [None, "h_{id}.csv", "h.h5"])
+def test_failed_start_finalizes_history(tmp_path, storage):
+    """A failed start's history records message and exit flag -1."""
+
+    def fun(x):
+        raise RuntimeError("failing start")
+
+    result = optimize.minimize(
+        pypesto.Problem(
+            objective=pypesto.Objective(fun=fun, grad=so.rosen_der),
+            lb=-2 * np.ones(2),
+            ub=2 * np.ones(2),
+        ),
+        n_starts=1,
+        history_options=pypesto.HistoryOptions(
+            trace_record=True,
+            storage_file=storage and str(tmp_path / storage),
+        ),
+        progress_bar=False,
+    )
+    history = result.optimize_result.list[0].history
+    assert history.exitflag == -1
+    assert "failing start" in history.message
+
+
+def test_hdf5_history_usable_after_failed_write(tmp_path):
+    """A write that raised leaves no closed file handle behind."""
+    fn = str(tmp_path / "h.h5")
+    pypesto.Hdf5History(id="0", file=fn).finalize(exitflag=0)
+    history = pypesto.Hdf5History(id="0", file=fn)
+    with pytest.raises(ValueError, match="already used"):
+        history.finalize(exitflag=-1)
+    assert len(history) == 0
+    assert history.n_fval == 0
