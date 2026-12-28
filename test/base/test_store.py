@@ -660,11 +660,7 @@ def test_with_history_non_lazy(hdf5_file, optimized_result_with_history):
 
 
 def test_with_history_lazy(hdf5_file, optimized_result_with_history):
-    """Test that with_history parameter works in lazy mode.
-
-    In lazy mode, with_history doesn't prevent loading initially since
-    everything is lazy, but it should be passed to LazyOptimizerResult.
-    """
+    """with_history=False gives no history in lazy mode, as in eager mode."""
     # Read with lazy=True and with_history=True
     result_with_history = read_result(
         hdf5_file, optimize=True, lazy=True, with_history=True
@@ -688,6 +684,7 @@ def test_with_history_lazy(hdf5_file, optimized_result_with_history):
 
     for opt_result in result_without_history.optimize_result:
         assert isinstance(opt_result, LazyOptimizerResult)
+        assert opt_result.history is None
 
     # Other attributes should still be accessible and equal
     for i in range(len(result_with_history.optimize_result)):
@@ -895,12 +892,6 @@ def test_auto_checks_history_file_before_run(hdf5_file):
 V08_FILES = Path(__file__).parent / "v08_files"
 V08_EXPECTED = json.loads((V08_FILES / "expected.json").read_text())
 
-V08_LAZY_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=KeyError,
-    reason="lazy result cannot find histories in 0.8 files",
-)
-
 
 @pytest.fixture
 def v08_files(tmp_path):
@@ -909,9 +900,7 @@ def v08_files(tmp_path):
     return tmp_path
 
 
-@pytest.mark.parametrize(
-    "lazy", [False, pytest.param(True, marks=V08_LAZY_XFAIL)]
-)
+@pytest.mark.parametrize("lazy", [False, True])
 @pytest.mark.parametrize(
     ("name", "has_history"),
     [("result_with_history", True), ("result_without_history", False)],

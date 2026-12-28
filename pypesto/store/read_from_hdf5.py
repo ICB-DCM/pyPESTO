@@ -1,6 +1,7 @@
 """Include various function to read results from hdf5 Files."""
 
 import ast
+import functools
 import logging
 from pathlib import Path
 
@@ -74,37 +75,49 @@ def read_hdf5_optimization(
     lazy:
         Whether to use lazy loading for optimizer results
     with_history:
-        Whether to load the optimization history. When `lazy=False`, setting
-        `with_history=False` prevents loading history objects, which can save
-        memory and time. When `lazy=True`, this parameter has no effect
-        since history is only loaded when accessed.
+        Whether to load the optimization history.
     """
     if lazy:
         from ..result import LazyOptimizerResult
 
-        return LazyOptimizerResult(file_name, f"optimization/results/{opt_id}")
-
-    group = f[f"/optimization/results/{opt_id}"]
-    dset_ids = set(group)
-    attr_ids = set(group.attrs)
+        return LazyOptimizerResult(
+            functools.partial(
+                _read_lazy_field, file_name, opt_id, with_history
+            )
+        )
 
     result = OptimizerResult()
-    for optimization_key in result.keys():
-        if (
-            optimization_key == "history"
-            and optimization_key in f
-            and with_history
-        ):
-            result["history"] = Hdf5History(id=opt_id, file=file_name)
-            result["history"].recover_options(file_name)
-        elif optimization_key == "history" and not with_history:
-            # Skip loading history
-            continue
-        elif optimization_key in dset_ids:
-            result[optimization_key] = group[optimization_key][:]
-        elif optimization_key in attr_ids:
-            result[optimization_key] = group.attrs[optimization_key]
+    for key in result.keys():
+        if key != "history" or with_history:
+            result[key] = _read_optimizer_field(f, file_name, opt_id, key)
     return result
+
+
+def _read_lazy_field(file_name, opt_id, with_history, key):
+    """Read one field for a LazyOptimizerResult."""
+    if key == "history" and not with_history:
+        return None
+    with h5py.File(file_name, "r") as f:
+        return _read_optimizer_field(f, file_name, opt_id, key)
+
+
+def _read_optimizer_field(
+    f: h5py.File, file_name: Path | str, opt_id: str, key: str
+):
+    """Read one field of the optimizer result of start `opt_id`.
+
+    Fields missing from the file are ``None``, as in a new ``OptimizerResult``.
+    """
+    if key == "history":
+        if key not in f:
+            return None
+        history = Hdf5History(id=opt_id, file=file_name)
+        history.recover_options(file_name)
+        return history
+    group = f[f"/optimization/results/{opt_id}"]
+    if key in group:
+        return group[key][:]
+    return group.attrs.get(key)
 
 
 def _read_problem(f: h5py.File, objective: ObjectiveBase = None) -> Problem:
@@ -252,10 +265,7 @@ class OptimizationResultHDF5Reader:
         lazy:
             Whether to use lazy loading for optimizer results
         with_history:
-            Whether to load the optimization history. When `lazy=False`,
-            setting `with_history=False` prevents loading history objects,
-            which can save memory and time. When `lazy=True`, this parameter
-            has no practical effect.
+            Whether to load the optimization history.
         """
         warn_deprecated_class(self, "read_result")
         self.storage_filename = storage_filename
@@ -366,11 +376,7 @@ def read_result(
     lazy:
         Whether to use lazy loading for optimizer results
     with_history:
-        Whether to load the optimization history. When `lazy=False`, setting
-        `with_history=False` prevents loading history objects, which can save
-        memory and time. When `lazy=True`, this parameter has no
-        practical effect since history is only loaded when explicitly
-        accessed anyway.
+        Whether to load the optimization history.
 
     Returns
     -------
