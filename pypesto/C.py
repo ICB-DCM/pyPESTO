@@ -87,6 +87,7 @@ ID = "id"
 AMICI = "amici"
 ROADRUNNER = "roadrunner"
 PETAB = "petab"
+SBMLSIM = "sbmlsim"
 
 
 ###############################################################################
