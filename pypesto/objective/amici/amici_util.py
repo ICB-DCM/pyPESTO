@@ -19,7 +19,6 @@ from ...C import (
     SRES,
     ModeType,
 )
-from ...logging import log_level_active
 
 if TYPE_CHECKING:
     try:
@@ -479,11 +478,10 @@ def log_simulation(data_ix, rdata) -> None:
     logger.debug(f"status: {rdata['status']}")
     logger.debug(f"llh: {rdata['llh']}")
 
-    t_steadystate = "t_steadystate"
-    if t_steadystate in rdata and rdata[t_steadystate] != np.nan:
-        logger.debug(f"t_steadystate: {rdata[t_steadystate]}")
-
-    if log_level_active(logger, logging.DEBUG):
+    if logger.isEnabledFor(logging.DEBUG):
+        for t_steadystate in ("preeq_t", "posteq_t"):
+            if not np.isnan(rdata[t_steadystate]):
+                logger.debug(f"{t_steadystate}: {rdata[t_steadystate]}")
         logger.debug(f"res: {rdata['res']}")
 
 
