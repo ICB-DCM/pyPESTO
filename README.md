@@ -25,6 +25,9 @@ pyPESTO features include:
   * [AMICI](https://github.com/AMICI-dev/AMICI/) for efficient simulation and
     sensitivity analysis of ordinary differential equation (ODE) models. ([example](https://pypesto.readthedocs.io/en/latest/example/amici.html))
   * [RoadRunner](https://libroadrunner.org/) for simulation of SBML models. ([example](https://pypesto.readthedocs.io/en/latest/example/roadrunner.html))
+  * [sbmlsim-core](https://github.com/matthiaskoenig/sbmlsim-core) for simulation
+    and forward sensitivities of SBML models compiled to native code and integrated
+    in parallel in Rust. ([example](https://pypesto.readthedocs.io/en/latest/example/sbmlsim.html))
   * [Jax](https://jax.readthedocs.io/en/latest/quickstart.html) and
     [Julia](https://julialang.org) for automatic differentiation.
 * **Uncertainty quantification** using various methods:
