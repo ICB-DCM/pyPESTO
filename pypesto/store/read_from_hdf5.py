@@ -10,7 +10,13 @@ import numpy as np
 from ..history import Hdf5History
 from ..objective import Objective, ObjectiveBase
 from ..problem import Problem
-from ..result import McmcPtResult, OptimizerResult, ProfilerResult, Result
+from ..result import (
+    McmcPtResult,
+    OptimizerResult,
+    ProfilerResult,
+    Result,
+    SampleResult,
+)
 from .hdf5 import read_group
 
 logger = logging.getLogger(__name__)
@@ -101,6 +107,79 @@ def read_hdf5_optimization(
     return result
 
 
+def _read_problem(f: h5py.File, objective: ObjectiveBase = None) -> Problem:
+    """Read the problem section.
+
+    The objective is not saved to storage, so it has to be provided.
+    """
+    if objective is None:
+        objective = Objective()
+        # raise warning that objective is not loaded.
+        logger.debug(
+            "You are loading a problem. This problem is not to be used "
+            "without a separately created objective."
+        )
+    problem = Problem(objective, [], [])
+
+    for problem_key in f["/problem"]:
+        if problem_key == "config":
+            continue
+        setattr(problem, problem_key, f[f"/problem/{problem_key}"][:])
+    for problem_attr in f["/problem"].attrs:
+        setattr(problem, problem_attr, f["/problem"].attrs[problem_attr])
+
+    # h5 uses numpy for everything; convert to lists where necessary
+    problem.x_fixed_vals = [float(val) for val in problem.x_fixed_vals]
+    problem.x_fixed_indices = [int(ix) for ix in problem.x_fixed_indices]
+    problem.x_names = [name.decode() for name in problem.x_names]
+    problem.x_scales = [scale.decode() for scale in problem.x_scales]
+
+    return problem
+
+
+def _read_optimization(
+    f: h5py.File,
+    file_name: Path | str,
+    lazy: bool = False,
+    with_history: bool = True,
+) -> list[OptimizerResult]:
+    """Read the optimization section."""
+    return [
+        read_hdf5_optimization(
+            f, file_name, opt_id, lazy=lazy, with_history=with_history
+        )
+        for opt_id in f["/optimization/results"]
+    ]
+
+
+def _read_profiling(f: h5py.File) -> list:
+    """Read the profiling section."""
+    profiling_list = []
+    for profile_id in sorted(f["/profiling"], key=int):
+        profiling_list.append([None for _ in f[f"/profiling/{profile_id}"]])
+        for parameter_id in sorted(f[f"/profiling/{profile_id}"], key=int):
+            if f[f"/profiling/{profile_id}/{parameter_id}"].attrs["IsNone"]:
+                continue
+            profiling_list[int(profile_id)][int(parameter_id)] = (
+                read_hdf5_profile(
+                    f, profile_id=profile_id, parameter_id=parameter_id
+                )
+            )
+    return profiling_list
+
+
+def _read_sampling(f: h5py.File) -> McmcPtResult | SampleResult:
+    """Read the sampling section; dummy result if it is not a sample."""
+    sample_result = read_group(f["/sampling/results"])
+    try:
+        return McmcPtResult(**sample_result)
+    except TypeError:
+        logger.warning(
+            "Warning: You tried loading a non-existent sampling result."
+        )
+        return SampleResult()
+
+
 class ProblemHDF5Reader:
     """
     Reader of the HDF5 problem files written by ProblemHDF5Writer.
@@ -134,33 +213,8 @@ class ProblemHDF5Reader:
         problem:
             A problem instance with all attributes read in.
         """
-        # create empty problem
-        if objective is None:
-            objective = Objective()
-            # raise warning that objective is not loaded.
-            logger.debug(
-                "You are loading a problem. This problem is not to be used "
-                "without a separately created objective."
-            )
-        problem = Problem(objective, [], [])
-
         with h5py.File(self.storage_filename, "r") as f:
-            for problem_key in f["/problem"]:
-                if problem_key == "config":
-                    continue
-                setattr(problem, problem_key, f[f"/problem/{problem_key}"][:])
-            for problem_attr in f["/problem"].attrs:
-                setattr(
-                    problem, problem_attr, f["/problem"].attrs[problem_attr]
-                )
-
-        # h5 uses numpy for everything; convert to lists where necessary
-        problem.x_fixed_vals = [float(val) for val in problem.x_fixed_vals]
-        problem.x_fixed_indices = [int(ix) for ix in problem.x_fixed_indices]
-        problem.x_names = [name.decode() for name in problem.x_names]
-        problem.x_scales = [scale.decode() for scale in problem.x_scales]
-
-        return problem
+            return _read_problem(f, objective)
 
 
 class OptimizationResultHDF5Reader:
@@ -206,16 +260,9 @@ class OptimizationResultHDF5Reader:
     def read(self) -> Result:
         """Read HDF5 result file and return pyPESTO result object."""
         with h5py.File(self.storage_filename, "r") as f:
-            results = [
-                read_hdf5_optimization(
-                    f,
-                    self.storage_filename,
-                    opt_id,
-                    lazy=self.lazy,
-                    with_history=self.with_history,
-                )
-                for opt_id in f["/optimization/results"]
-            ]
+            results = _read_optimization(
+                f, self.storage_filename, self.lazy, self.with_history
+            )
             self.results.optimize_result.append(results, sort=True)
         return self.results
 
@@ -244,13 +291,7 @@ class SamplingResultHDF5Reader:
     def read(self) -> Result:
         """Read HDF5 result file and return pyPESTO result object."""
         with h5py.File(self.storage_filename, "r") as f:
-            sample_result = read_group(f["/sampling/results"])
-        try:
-            self.results.sample_result = McmcPtResult(**sample_result)
-        except TypeError:
-            logger.warning(
-                "Warning: You tried loading a non-existent sampling result."
-            )
+            self.results.sample_result = _read_sampling(f)
 
         return self.results
 
@@ -279,25 +320,8 @@ class ProfileResultHDF5Reader:
 
     def read(self) -> Result:
         """Read HDF5 result file and return pyPESTO result object."""
-        profiling_list = []
         with h5py.File(self.storage_filename, "r") as f:
-            for profile_id in sorted(f["/profiling"], key=int):
-                profiling_list.append(
-                    [None for _ in f[f"/profiling/{profile_id}"]]
-                )
-                for parameter_id in sorted(
-                    f[f"/profiling/{profile_id}"], key=int
-                ):
-                    if f[f"/profiling/{profile_id}/{parameter_id}"].attrs[
-                        "IsNone"
-                    ]:
-                        continue
-                    profiling_list[int(profile_id)][int(parameter_id)] = (
-                        read_hdf5_profile(
-                            f, profile_id=profile_id, parameter_id=parameter_id
-                        )
-                    )
-            self.results.profile_result.list = profiling_list
+            self.results.profile_result.list = _read_profiling(f)
         return self.results
 
 
@@ -347,47 +371,42 @@ def read_result(
         sample = True
     result = Result()
 
-    if problem:
-        pypesto_problem_reader = ProblemHDF5Reader(filename)
-        result.problem = pypesto_problem_reader.read()
+    with h5py.File(filename, "r") as f:
+        if problem:
+            result.problem = _read_problem(f)
 
-    if optimize:
-        pypesto_opt_reader = OptimizationResultHDF5Reader(
-            filename, lazy=lazy, with_history=with_history
-        )
-        try:
-            temp_result = pypesto_opt_reader.read()
-            result.optimize_result = temp_result.optimize_result
-        except KeyError:
-            logger.warning(
-                "Loading the optimization result failed. It is "
-                "highly likely that no optimization result exists "
-                f"within {filename}."
-            )
+        if optimize:
+            try:
+                result.optimize_result.append(
+                    _read_optimization(f, filename, lazy, with_history),
+                    sort=True,
+                )
+            except KeyError:
+                logger.warning(
+                    "Loading the optimization result failed. It is "
+                    "highly likely that no optimization result exists "
+                    f"within {filename}."
+                )
 
-    if profile:
-        pypesto_profile_reader = ProfileResultHDF5Reader(filename)
-        try:
-            temp_result = pypesto_profile_reader.read()
-            result.profile_result = temp_result.profile_result
-        except KeyError:
-            logger.warning(
-                "Loading the profiling result failed. It is "
-                "highly likely that no profiling result exists "
-                f"within {filename}."
-            )
+        if profile:
+            try:
+                result.profile_result.list = _read_profiling(f)
+            except KeyError:
+                logger.warning(
+                    "Loading the profiling result failed. It is "
+                    "highly likely that no profiling result exists "
+                    f"within {filename}."
+                )
 
-    if sample:
-        pypesto_sample_reader = SamplingResultHDF5Reader(filename)
-        try:
-            temp_result = pypesto_sample_reader.read()
-            result.sample_result = temp_result.sample_result
-        except KeyError:
-            logger.warning(
-                "Loading the sampling result failed. It is "
-                "highly likely that no sampling result exists "
-                f"within {filename}."
-            )
+        if sample:
+            try:
+                result.sample_result = _read_sampling(f)
+            except KeyError:
+                logger.warning(
+                    "Loading the sampling result failed. It is "
+                    "highly likely that no sampling result exists "
+                    f"within {filename}."
+                )
 
     return result
 
