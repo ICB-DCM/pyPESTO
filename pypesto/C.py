@@ -245,6 +245,15 @@ POSTEQ_CPU_TIME_BACKWARD = "posteq_cpu_time_b"
 
 
 ###############################################################################
+# HDF5 RESULT SECTIONS
+
+PROBLEM = "problem"
+OPTIMIZATION = "optimization"
+PROFILING = "profiling"
+SAMPLING = "sampling"
+
+
+###############################################################################
 # PRIOR
 
 LIN = "lin"  # linear

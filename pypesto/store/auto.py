@@ -7,10 +7,8 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-import h5py
-
 from ..result import Result
-from .save_to_hdf5 import write_result
+from .save_to_hdf5 import check_sections, write_result
 
 logger = logging.getLogger(__name__)
 
@@ -49,17 +47,6 @@ def autosave(
 
     if filename == "Auto":
         filename = default_filename
-    elif isinstance(filename, str):
-        if os.path.exists(filename) and not overwrite:
-            with h5py.File(filename, "r") as f:
-                storage_used = store_type in f.keys()
-            if storage_used:
-                logger.warning(
-                    f"There is already a {store_type}-result saved in "
-                    f"{filename}. Please choose a different filename or set "
-                    f"overwrite=True. File will be saved as in AUTO mode."
-                )
-                filename = default_filename
     if not isinstance(filename, str):
         filename = filename(
             result=result,
@@ -68,9 +55,34 @@ def autosave(
         )
     # set the type to True and pass it on to write_result
     to_save = {store_type: True}
-    write_result(
-        result=result, overwrite=overwrite, filename=filename, **to_save
-    )
+    try:
+        write_result(
+            result=result, overwrite=overwrite, filename=filename, **to_save
+        )
+    except Exception as e:
+        # never lose a finished computation to a failed save
+        fallback = default_filename(store_type=store_type)
+        logger.warning(
+            f"Saving the {store_type} result to {filename} failed ({e!r}). "
+            f"Saving it to {fallback} instead."
+        )
+        try:
+            write_result(result=result, filename=fallback, **to_save)
+        except Exception:
+            logger.exception(
+                f"Saving to {fallback} failed too; the {store_type} result "
+                "is only kept in memory."
+            )
+
+
+def check_autosave(
+    filename: Path | str | Callable | None,
+    section: str,
+    overwrite: bool = False,
+):
+    """Raise before a run if the result section is already in the file."""
+    if isinstance(filename, (str, Path)) and filename != "Auto":
+        check_sections(filename, [section], overwrite)
 
 
 def default_filename(**kwargs) -> str:

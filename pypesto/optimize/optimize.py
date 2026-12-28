@@ -2,12 +2,13 @@ import logging
 from collections.abc import Callable, Iterable
 from warnings import warn
 
+from ..C import OPTIMIZATION
 from ..engine import Engine, SingleCoreEngine
 from ..history import HistoryOptions
 from ..problem import Problem
 from ..result import Result
 from ..startpoint import StartpointMethod, to_startpoint_method, uniform
-from ..store import autosave
+from ..store import autosave, check_autosave
 from .optimizer import Optimizer, ScipyOptimizer
 from .options import OptimizeOptions
 from .task import OptimizerTask
@@ -100,6 +101,8 @@ def minimize(
             DeprecationWarning,
             stacklevel=2,
         )
+
+    check_autosave(filename, OPTIMIZATION, overwrite)
 
     # convert startpoint method to class instance
     startpoint_method = to_startpoint_method(startpoint_method)

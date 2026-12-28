@@ -4,11 +4,12 @@ from collections.abc import Callable, Iterable
 
 import numpy as np
 
+from ..C import PROFILING
 from ..engine import Engine, SingleCoreEngine
 from ..optimize import Optimizer
 from ..problem import Problem
 from ..result import Result
-from ..store import autosave
+from ..store import autosave, check_autosave
 from .options import ProfileOptions
 from .profile_next_guess import next_guess
 from .task import ProfilerTask
@@ -97,6 +98,8 @@ def parameter_profile(
         profile_options = ProfileOptions()
     profile_options = ProfileOptions.create_instance(profile_options)
     profile_options.validate()
+
+    check_autosave(filename, PROFILING, overwrite)
 
     # Resolve the step sizes once, up front
     resolved_steps_by_par = resolve_profile_step_sizes_for_parameters(

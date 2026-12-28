@@ -31,6 +31,11 @@ before breaking changes take effect.
 ..........
 
 
+Unreleased
+----------
+
+- Fix saving optimization, profiling and sampling results into the same HDF5 file; autosave raises before the run if the file already holds that result (#NNNN)
+
 0.8.0 (2026-10-30)
 ------------------
 
