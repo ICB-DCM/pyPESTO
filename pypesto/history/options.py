@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Union
 
 from ..C import SUFFIXES, SUFFIXES_CSV
-from .util import CsvHistoryTemplateError, HistoryTypeError
+from .util import CsvHistoryTemplateError, HistoryTypeError, is_id_template
 
 
 class HistoryOptions(dict):
@@ -86,7 +86,7 @@ class HistoryOptions(dict):
             raise HistoryTypeError(suffix)
 
         # check csv histories are parametrized
-        if suffix in SUFFIXES_CSV and "{id}" not in self.storage_file:
+        if suffix in SUFFIXES_CSV and not is_id_template(self.storage_file):
             raise CsvHistoryTemplateError(self.storage_file)
 
     @staticmethod

@@ -3,6 +3,7 @@
 import numbers
 from collections.abc import Sequence
 from functools import wraps
+from pathlib import Path
 from typing import Union
 
 import numpy as np
@@ -30,6 +31,19 @@ class CsvHistoryTemplateError(ValueError):
             "CSV History requires an `{id}` template in the `storage_file`, "
             f"but is {storage_file}"
         )
+
+
+def is_id_template(storage_file: str | Path) -> bool:
+    """Whether the file name contains the ``{id}`` template."""
+    return "{id}" in str(storage_file)
+
+
+def fill_id_template(storage_file: str | Path, id: str) -> str:
+    """Replace the literal ``{id}`` in a file name; nothing else is touched.
+
+    Unlike ``str.format``, other braces in the path are kept.
+    """
+    return str(storage_file).replace("{id}", str(id))
 
 
 def trace_wrap(f):

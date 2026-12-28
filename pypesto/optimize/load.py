@@ -28,6 +28,7 @@ from ..history import (
     HistoryTypeError,
     OptimizerHistory,
 )
+from ..history.util import fill_id_template, is_id_template
 from ..problem import Problem
 from ..result import OptimizeResult, OptimizerResult, Result
 from .options import OptimizeOptions
@@ -113,6 +114,31 @@ def fill_result_from_history(
     return result
 
 
+def _history_file(storage_file: str | Path, id: str) -> str:
+    """Find the file holding the history of start `id`.
+
+    A single-core run writes one file per start (``h_<id>.h5``), a parallel
+    HDF5 run combines them into ``h_.h5`` (``{id}`` removed). If both hold the
+    start, use the newer of the two.
+    """
+    file = fill_id_template(storage_file, id)
+    if not is_id_template(storage_file):
+        return file
+    combined = fill_id_template(storage_file, "")
+    if (
+        os.path.exists(combined)
+        and h5py.is_hdf5(combined)
+        and (
+            not os.path.exists(file)
+            or os.path.getmtime(combined) > os.path.getmtime(file)
+        )
+    ):
+        with h5py.File(combined, "r") as f:
+            if f"{HISTORY}/{id}" in f:
+                return combined
+    return file
+
+
 def read_history_from_file(
     problem: Problem | None,
     history_options: HistoryOptions,
@@ -137,16 +163,17 @@ def read_history_from_file(
     # evaluate type
     suffix = Path(history_options.storage_file).suffix[1:]
 
+    file = _history_file(history_options.storage_file, identifier)
     if suffix in SUFFIXES_CSV:
         history = CsvHistory(
-            file=history_options.storage_file.format(id=identifier),
+            file=file,
             options=history_options,
             load_from_file=True,
         )
     elif suffix in SUFFIXES_HDF5:
         history = Hdf5History.load(
             id=identifier,
-            file=history_options.storage_file.format(id=identifier),
+            file=file,
             options=history_options,
         )
     else:
@@ -235,7 +262,9 @@ def read_results_from_file(
     result.optimize_result.list = [
         read_result_from_file(problem, history_options, str(istart))
         for istart in range(n_starts)
-        if os.path.exists(history_options.storage_file.format(id=str(istart)))
+        if os.path.exists(
+            _history_file(history_options.storage_file, str(istart))
+        )
     ]
     if not result.optimize_result.list:
         logger.error("No history files found.")
@@ -251,7 +280,7 @@ def read_results_from_file(
 
 
 def optimization_result_from_history(
-    filename: str,
+    filename: str | Path,
     problem: pypesto.Problem,
 ) -> Result:
     """Convert a saved hdf5 History to an optimization result.
@@ -261,7 +290,9 @@ def optimization_result_from_history(
     Parameters
     ----------
     filename:
-        The name of the file in which the information are stored.
+        The name of the file in which the information are stored. Only the
+        combined file of a parallel run is read for a template; after a
+        single-core run pass the per-start file (e.g. ``h_0.h5``).
     problem:
         Problem, needed to identify what parameters to accept.
 
@@ -271,6 +302,7 @@ def optimization_result_from_history(
         history. But missing "Time, Message and Exitflag" keys.
     """
     result = Result()
+    filename = fill_id_template(filename, "")
     with h5py.File(filename, "r") as f:
         ids = list(f[HISTORY].keys())
         x0s = [f[f"{HISTORY}/{id}/{TRACE}/0/{X}"][()] for id in ids]
