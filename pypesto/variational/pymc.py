@@ -80,13 +80,7 @@ class PymcVariational(PymcSampler):
         x0 = None
         x_names_free = problem.get_reduced_vector(problem.x_names)
         if self.x0 is not None:
-            x0 = {
-                x_name: val
-                # FIXME: address https://github.com/ICB-DCM/pyPESTO/issues/1681
-                #  and change to strict=True
-                for x_name, val in zip(problem.x_names, self.x0, strict=False)
-                if x_name in x_names_free
-            }
+            x0 = dict(zip(x_names_free, self.x0, strict=True))
 
         # create model context
         with pymc.Model() as model:
